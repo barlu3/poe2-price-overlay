@@ -30,8 +30,12 @@
           </button>
           <div id="settings" class="popover" hidden>
             <div class="setting">
-              <span>Hotkey</span>
-              <button id="hotkey" type="button"></button>
+              <span>Exchange prices</span>
+              <button id="hotkey" class="hotkey" type="button"></button>
+            </div>
+            <div class="setting">
+              <span>Value of an item</span>
+              <button id="checkHotkey" class="hotkey" type="button"></button>
             </div>
             <p id="hotkey-help" class="hint"></p>
             <div class="setting">
@@ -74,6 +78,7 @@
     </section>
 
     <section id="card"></section>
+    <section id="check"></section>
     <div id="tip" role="tooltip" hidden></div>
   </body>
 </html>

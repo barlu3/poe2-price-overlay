@@ -6,12 +6,17 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { startMockApi } from '../test/mock-api.js';
+import { startMockTrade } from '../test/mock-trade.js';
 
 const here = import.meta.dirname, setup = path.resolve(process.argv[2]), wine = Boolean(process.env.ON_WINE);
 const shots = path.join(here, 'shots'); fs.mkdirSync(shots, { recursive: true });
 const programs = path.join(process.env.LOCALAPPDATA, 'Programs'), data = path.join(process.env.APPDATA, 'PoE2 Price Overlay');
 const EXE = 'PoE2 Price Overlay.exe', TITLE = 'PoE2 Price Overlay', PORT = 9460;
-const VK = { ctrl: 0x11, esc: 0x1b, enter: 0x0d, arrow: 0x28 };
+const VK = { ctrl: 0x11, esc: 0x1b, enter: 0x0d, arrow: 0x28, f8: 0x77 };
+// Real screenshots with an item's tooltip, from the documentation of Exiled Exchange 2 (MIT), and where the cursor is in them
+const PICTURES = { unique: ['UniqueCheck.png', 1122, 637], currency: ['CurrencyCheck.png', 944, 660], gem: ['GemCheck.png', 1290, 600] };
+const FROM = 'https://raw.githubusercontent.com/Kvan7/Exiled-Exchange-2/a025aebee21c7cda8076186806df482bba791204/docs/reference-images/';
+const QUICK = Boolean(process.env.QUICK); // only the part about pictures
 const ITEM = { perfectChaos: [88, 240], divine: [188, 240], unique: [288, 240] };
 
 // ---- reporting
@@ -65,10 +70,11 @@ const marks = {};
 const lines = (name = 'game') => { try { return fs.readFileSync(path.join(here, `${name}.log`), 'utf8').split(/\r?\n/).filter(Boolean); } catch { return []; } };
 const mark = (name = 'game') => { marks[name] = lines(name).length; }, received = (name = 'game') => lines(name).slice(marks[name] ?? 0);
 const gameHasFocus = () => lines().filter((l) => l === 'focus' || l === 'blur').at(-1) === 'focus';
-async function startGame(name = 'game', title = 'Path of Exile 2', area) {
+async function startGame(name = 'game', title = 'Path of Exile 2', area = '', list = '') {
   fs.rmSync(path.join(here, `${name}.log`), { force: true }); marks[name] = 0;
-  const child = spawn(path.join(here, 'game.exe'), [[path.join(here, `${name}.log`), title, area].filter(Boolean).join('|')], { stdio: 'ignore' }); children.push(child);
+  const child = spawn(path.join(here, 'game.exe'), [[path.join(here, `${name}.log`), title, area, list].join('|')], { stdio: 'ignore' }); children.push(child);
   await until(title, () => lines(name).some((l) => l.startsWith('client')));
+  if (list) for (const l of lines(name)) if (l.startsWith('no picture')) throw new Error(l);
   return child;
 }
 const stop = (child) => new Promise((resolve) => { if (child.exitCode !== null || child.signalCode) return resolve(); child.once('exit', resolve); child.kill(); });
@@ -85,19 +91,19 @@ async function connect() {
   page = (fn) => new Promise((resolve) => { waiting.set(++id, (m) => resolve(m.result?.result?.value)); socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression: `(${fn})()`, returnByValue: true } })); });
 }
 const ui = () => page(() => ({
-  mode: document.body.dataset.mode, card: document.querySelector('#card').innerText, search: document.querySelector('#search').value, focus: document.activeElement.id,
+  mode: document.body.dataset.mode, card: document.querySelector('#card').innerText, check: document.querySelector('#check').innerText, search: document.querySelector('#search').value, focus: document.activeElement.id,
   selected: document.querySelector('tr[aria-selected="true"] .name')?.innerText ?? null, quantity: document.querySelector('#quantity')?.value ?? null,
-  box: ['card', 'panel'].map((name) => { const r = document.getElementById(name).getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }), ratio: devicePixelRatio, view: [innerWidth, innerHeight],
+  box: ['card', 'panel', 'check'].map((name) => { const r = document.getElementById(name).getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }), ratio: devicePixelRatio, view: [innerWidth, innerHeight],
   rows: [...document.querySelectorAll('#rows .name')].map((e) => e.innerText), notices: document.querySelector('#notices').innerText, footer: document.querySelector('footer').innerText,
 }));
 const mode = (wanted, ms) => soon(async () => (await ui()).mode === wanted, ms);
 /** Share of the card or table that is really visible on the screen, going by its background colour. */
-async function onScreen(index) {
+async function onScreen(index, colour = '') {
   const s = await ui(), overlay = (await windows()).find((w) => w.title === TITLE); if (!overlay) return 0;
-  const [x, y, w, h] = s.box[index].map((v) => Math.round(v * s.ratio)); return Number(await ask(`fill ${overlay.area[0] + x} ${overlay.area[1] + y} ${w} ${h}`));
+  const [x, y, w, h] = s.box[index].map((v) => Math.round(v * s.ratio)); return Number(await ask(`fill ${overlay.area[0] + x} ${overlay.area[1] + y} ${w} ${h} ${colour}`));
 }
 /** Waits for that, because the first picture after a window appears takes a moment. */
-const visible = (index, share) => soon(async () => await onScreen(index) > share, 2500);
+const visible = (index, share, colour) => soon(async () => await onScreen(index, colour) > share, 2500);
 /** Distance from a point on the screen to the card, in the page's own pixels. */
 async function fromCard([x, y]) {
   const s = await ui(), overlay = (await windows()).find((w) => w.title === TITLE); if (!overlay) return Infinity;
@@ -134,24 +140,32 @@ if (!wine) {
 }
 fs.rmSync(data, { recursive: true, force: true });
 
+const list = path.join(here, 'pictures.txt'), pictures = path.join(here, 'pictures'); fs.mkdirSync(pictures, { recursive: true });
+for (const [file] of Object.values(PICTURES)) if (!fs.existsSync(path.join(pictures, file))) fs.writeFileSync(path.join(pictures, file), Buffer.from(await (await fetch(FROM + file)).arrayBuffer()));
+fs.writeFileSync(list, Object.values(PICTURES).map(([file, x, y]) => `${x - 25} ${y - 25} 50 50 ${path.join(pictures, file)}`).join('\n'));
+
 part('with the game');
-const api = await startMockApi();
+const api = await startMockApi(), trade = await startMockTrade();
+let app;
 async function startApp() {
-  children.push(spawn(exe, [`--remote-debugging-port=${PORT}`, '--remote-allow-origins=*', ...(wine ? ['--no-sandbox', '--disable-gpu'] : [])], { env: { ...process.env, POE2_OVERLAY_API: api.url }, stdio: 'ignore' }));
+  children.push(app = spawn(exe, [`--remote-debugging-port=${PORT}`, '--remote-allow-origins=*', ...(wine ? ['--no-sandbox', '--disable-gpu'] : [])], { env: { ...process.env, POE2_OVERLAY_API: api.url, POE2_OVERLAY_TRADE: trade.url }, stdio: 'ignore' }));
   await connect(); await until('prices', async () => (await ui()).rows.length, 30_000);
 }
 await startApp();
 check('the table is up before the game runs', await soon(async () => (await ui()).mode === 'table' && await onScreen(1) > 0.4, 6000), [(await ui()).mode, await onScreen(1)]);
 // Windows may refuse to bring a program to the front that a script started. A click always works.
-const enterGame = async () => { const child = await startGame(); await sleep(600); for (let n = 0; n < 4 && !gameHasFocus(); n++) { await clickAt(BESIDE); await sleep(700); } return child; };
+const enterGame = async () => { const child = await startGame('game', 'Path of Exile 2', '', list); await sleep(600); for (let n = 0; n < 4 && !gameHasFocus(); n++) { await clickAt(BESIDE); await sleep(700); } return child; };
 let game = await enterGame();
 check('the overlay hides when the game takes over', await mode('hidden', 6000), await ui()); await sleep(600);
 check('the game has the focus', gameHasFocus() && await ask('front') === 'Path of Exile 2', [await ask('front'), lines()]);
 
+const reset = async () => { await move(NOTHING); if ((await ui()).mode === 'table') await press('esc'); await mode('hidden'); await sleep(1300); mark(); };
+let s, got, seen, away;
+if (!QUICK) {
 part('hotkey over an item');
 await ask('copy my own clipboard'); mark(); await move(ITEM.perfectChaos); await tap('ctrl+g');
 check('shows the card', await mode('card'), await ui()); await sleep(300);
-let s = await ui(), got = received(), seen = await visible(0, 0.7), away = await fromCard(ITEM.perfectChaos);
+s = await ui(), got = received(), seen = await visible(0, 0.7), away = await fromCard(ITEM.perfectChaos);
 check('with the right item and stack', s.card.includes('Perfect Chaos Orb') && s.card.includes('Stack of 7'), s.card);
 check('really visible on the screen, above the game', seen && await overlayAboveGame(), [await onScreen(0), await windows()]); check('right next to the cursor', away <= 50, away); await shot('2-card');
 check('the game keeps the focus', gameHasFocus() && await ask('front') === 'Path of Exile 2', await ask('front'));
@@ -185,7 +199,6 @@ await tap('ctrl+g'); await mode('table'); await sleep(300); mark(); await clickA
 check('a click beside the table closes it', closed && gameHasFocus(), [closed, lines().slice(-6)]); check('without clicking in the game', !received().some((k) => k.startsWith('click')), received());
 
 part('quick double taps');
-const reset = async () => { await move(NOTHING); if ((await ui()).mode === 'table') await press('esc'); await mode('hidden'); await sleep(1300); mark(); };
 for (const gap of [40, 100, 200]) for (let n = 1; n <= 3; n++) {
   await reset(); await move(ITEM.divine); mark(); await tap('ctrl+g', 45); await sleep(gap); await tap('ctrl+g', 45); await sleep(700); s = await ui(); const front = await ask('front');
   check(`${gap} ms apart, try ${n}: table with the item and the focus`, s.mode === 'table' && s.selected === 'Divine Orb' && front === TITLE, [s.mode, s.selected, front]);
@@ -208,12 +221,47 @@ await ask(`up ${VK.ctrl}`); check('each one gets its own card', cards.join() ===
 }
 await reset(); await move(ITEM.divine); await tap('ctrl+g', 1800); await sleep(300); check('holding the hotkey down shows just the card', (await ui()).mode === 'card' && clean(received()), [(await ui()).mode, received()]);
 
+}
+
+part('value of an item, from a picture of the game');
+const K = H / 1080, POINT = Object.fromEntries(Object.entries(PICTURES).map(([name, [, x, y]]) => [name, [Math.round(x * K), Math.round(y * K)]]));
+const TOOLTIP = { unique: [833, 263, 567, 316], currency: [725, 465, 422, 165], gem: [746, 157, 640, 430] }, BLACK = '14 13 12';
+const searches = () => trade.requests.filter((r) => r.path.includes('/search/')), says = (text, ms = 8000) => soon(async () => { const now = await ui(); return now.mode === 'check' && [text].flat().every((t) => now.check.includes(t)); }, ms);
+/** Is the panel beside the tooltip, close to it but not over it? */
+async function beside(name) {
+  const now = await ui(), overlay = (await windows()).find((w) => w.title === TITLE); if (!overlay) return { ok: false, problem: 'no window' };
+  const [x, y, w, h] = now.box[2].map((v) => v * now.ratio), [tx, ty, tw] = TOOLTIP[name].map((v) => v * K), left = overlay.area[0] + x, top = overlay.area[1] + y, gap = Math.max(left - (tx + tw), tx - (left + w));
+  const ok = gap > -8 * K && gap < 70 * K && Math.abs(top - ty) < 20 * K && left >= 0 && top >= 0 && left + w <= W && top + h <= H;
+  return { ok, gap: Math.round(gap), panel: [left, top, w, h].map(Math.round), tooltip: [tx, ty, tw].map(Math.round) };
+}
+await reset(); await ask('copy my own clipboard'); mark(); await move(POINT.unique); await sleep(300);
+const pressed = Date.now(); await tap('ctrl+d', 45); const named = await says("Atziri's Disdain"), readIn = Date.now() - pressed, priced = await says(['≈', 'Newest offers', 'ago']), pricedIn = Date.now() - pressed;
+s = await ui(); check('reads the unique item off the screen', named, s); check('shows its value and the newest offers', priced, s.check); say(`     item after ${readIn} ms, offers after ${pricedIn} ms`);
+check('beside the tooltip, not over it', (await beside('unique')).ok, await beside('unique')); check('really visible, above the game', await visible(2, 0.5, BLACK) && await overlayAboveGame(), await onScreen(2, BLACK)); await sleep(300); await shot('7-unique');
+check('the game keeps the focus and gets neither D nor Ctrl+C', gameHasFocus() && await ask('front') === 'Path of Exile 2' && !received().some((k) => /^down (?!11)/.test(k)), received()); check('the clipboard is not touched', await ask('paste') === 'my own clipboard', await ask('paste'));
+const query = searches()[0]?.body.query; check('asks the trade site for exactly this item', query?.name === "Atziri's Disdain" && query?.type === 'Gold Circlet', query); const before = searches().length;
+mark(); await clickAt(POINT.unique); check('clicks still reach the game', received().some((l) => l.startsWith('click')), received());
+await page(() => { window.opened = 0; let last = ''; new MutationObserver(() => { const now = document.body.dataset.mode; if (now === 'check' && last !== 'check') window.opened++; last = now; }).observe(document.body, { attributes: true }); });
+await sleep(500); await tap('ctrl+d', 1800); await sleep(900); check('holding the key takes one picture', (await page(() => window.opened)) === 1 && (await ui()).check.includes('Atziri'), [await page(() => window.opened), (await ui()).check]);
+check('and the same item is not searched again', searches().length === before, searches().length - before);
+await move(NOTHING); check('closes when the cursor leaves the item', await mode('hidden', 1500), (await ui()).mode);
+await reset(); await move(POINT.currency); await sleep(300); await tap('ctrl+d'); check('currency shows its price on the exchange', await says(["Gemcutter's Prism", 'Stack of 15', 'Currency Exchange']), (await ui()).check); check('without asking the trade site', searches().length === before, searches().length - before); await shot('8-currency');
+await reset(); await move(POINT.gem); await sleep(300); await tap('ctrl+d'); check('reads a gem and its level', await says(['Herald of Thunder', '≈', 'ago']) && searches().at(-1).body.query.filters.misc_filters.filters.gem_level.min === 12, [(await ui()).check, searches().at(-1)?.body.query]); check('beside its tooltip', (await beside('gem')).ok, await beside('gem')); await shot('9-gem');
+await reset(); await tap('ctrl+d'); check('says so if there is no item', await says('No item found here'), (await ui()).check);
+await reset(); await move(ITEM.perfectChaos); await tap('ctrl+g'); check('Ctrl+G still shows its card', await mode('card') && (await ui()).card.includes('Perfect Chaos Orb'), await ui());
+await reset(); await tap('ctrl+g'); await mode('table'); await sleep(400); await page(() => document.querySelector('#checkHotkey').click()); await sleep(200); await tap('f8'); await sleep(300); check('the key can be changed', /F8/.test(await page(() => document.querySelector('#checkHotkey').innerText)), await page(() => document.querySelector('#checkHotkey').innerText));
+await press('esc'); await mode('hidden'); await sleep(600); await move(POINT.unique); await sleep(300); await tap('f8'); check('and the new one works', await says(["Atziri's Disdain", 'Newest offers']), [(await ui()).mode, (await ui()).check]);
+mark(); await reset(); await move(POINT.unique); await sleep(300); mark(); await tap('ctrl+d'); await sleep(700); check('while the old one belongs to the game again', (await ui()).mode === 'hidden' && received().includes('down 44 ctrl'), [(await ui()).mode, received()]);
+trade.limit = 60; await reset(); await move(POINT.gem); await sleep(300); await tap('f8'); check('an earlier answer needs no request', await says(['Herald of Thunder', '≈']), (await ui()).check); trade.limit = 0;
+
+if (!QUICK) {
 part('another program in front');
 await reset(); await startGame('other', 'Some editor', `${Math.round(W * 0.45)},200,${Math.round(W * 0.4)},400`); await sleep(500); await clickAt([Math.round(W * 0.65), 450]); mark('other'); await tap('ctrl+g'); await sleep(500);
 check('gets the key itself', received('other').includes('down 47 ctrl'), received('other')); check('and no overlay appears', (await ui()).mode === 'hidden', (await ui()).mode);
 await clickAt([300, H - 120]); await move(ITEM.divine); await tap('ctrl+g'); check('the hotkey works again back in the game', await mode('card'), await ui());
+}
 
-const scaled = Number(await ask('scale 2'));
+const scaled = QUICK ? 0 : Number(await ask('scale 2'));
 if (scaled === 144 || wine) {
   part(`with Windows display scaling at ${Math.round(scaled / 0.96)}%`);
   kill(); await stop(game); await sleep(1500); await startApp(); s = await ui();
@@ -223,8 +271,13 @@ if (scaled === 144 || wine) {
   await move(ITEM.perfectChaos); mark(); await tap('ctrl+g'); check('shows the card', await mode('card')); seen = await visible(0, 0.7); away = await fromCard(ITEM.perfectChaos);
   check('visible, right next to the cursor', seen && away <= 50, [await onScreen(0), away]); check('the game keeps the focus and sees one clean Ctrl+C', gameHasFocus() && received().filter((k) => k === 'down 43 ctrl').length === 1 && clean(received()), received()); await shot('5-scaled-card');
   await tap('ctrl+g'); check('then the table, with the focus', await mode('table') && await visible(1, 0.4) && await ask('front') === TITLE, [(await ui()).mode, await ask('front')]); await shot('6-scaled-table');
-  await press('esc'); check('Esc goes back to the game', await mode('hidden') && await soon(gameHasFocus), (await ui()).mode); await ask('scale 0');
+  await press('esc'); check('Esc goes back to the game', await mode('hidden') && await soon(gameHasFocus), (await ui()).mode);
+  await reset(); await move(POINT.unique); await sleep(300); await tap('f8'); check('the value of an item, too', await says(["Atziri's Disdain", 'Newest offers']) && (await beside('unique')).ok, [(await ui()).check, await beside('unique')]); await shot('10-scaled-unique'); await ask('scale 0');
 } else say(`\n# display scaling cannot be changed on this machine (${scaled})`);
+
+part('quitting');
+page(() => { document.querySelector('#quit').click(); }); check('the app ends by itself', await soon(() => app.exitCode === 0, 8000), app.exitCode);
+const complaints = fs.readFileSync(path.join(data, 'overlay.log'), 'utf8').split('\n').filter((l) => /^\s+at |Error/.test(l)); check('nothing went wrong inside the app', !complaints.length, complaints);
 
 part('uninstalling');
 kill(); await sleep(1500);

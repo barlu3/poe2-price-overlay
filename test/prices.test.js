@@ -27,7 +27,7 @@ test('loads every category of the default league', async (t) => {
   assert.equal(service.status.error, null);
   assert.equal(dataset.league.value, 'Test League');
   assert.deepEqual(dataset.categories.map((c) => c.label), ['Currency', 'Ritual Omens', 'Uncut Gems']);
-  assert.equal(dataset.items.length, 17);
+  assert.equal(dataset.items.length, 18);
   assert.deepEqual(dataset.refs.map((r) => [r.id, r.short, r.inBase, r.isBase]), [['exalted', 'ex', 1, true], ['chaos', 'chaos', 8, false], ['divine', 'div', 200, false]]);
   const omen = dataset.items.find((i) => i.name === 'Omen of Light');
   assert.equal(omen.price, 2480);
@@ -72,7 +72,7 @@ test('a failing refresh keeps the old prices and says why', async (t) => {
   await service.start();
   api.control.status = 503;
   await service.refresh();
-  assert.equal(service.dataset.items.length, 17);
+  assert.equal(service.dataset.items.length, 18);
   assert.match(service.status.error, /having problems/);
   api.control.status = 429;
   await service.refresh();
@@ -116,15 +116,15 @@ test('the last prices survive a restart, even offline', async (t) => {
   await service.start();
   const offline = create({ fetch: async () => { throw new TypeError('fetch failed'); } });
   await offline.start();
-  assert.equal(offline.dataset.items.length, 17);
+  assert.equal(offline.dataset.items.length, 18);
   await offline.refresh();
   assert.match(offline.status.error, /no connection/);
-  assert.equal(offline.dataset.items.length, 17);
+  assert.equal(offline.dataset.items.length, 18);
 
   await writeFile(path.join(cacheDir, 'prices.json'), '{"truncated');
   const recovered = create();
   await recovered.start();
-  assert.equal(recovered.dataset.items.length, 17);
+  assert.equal(recovered.dataset.items.length, 18);
   assert.ok(JSON.parse(await readFile(path.join(cacheDir, 'prices.json'), 'utf8')).dataset);
 });
 

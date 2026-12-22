@@ -44,6 +44,24 @@ export class GameWindow extends EventEmitter {
     return process.platform === 'win32' ? screen.screenToDipRect(null, bounds) : bounds;
   }
 
+  /**
+   * What the game's window shows at this moment. Windows copies it from the screen, as it does for
+   * any screenshot, so the game isn't involved.
+   * @returns { data, width, height } with 4 bytes per pixel (BGRA)
+   */
+  takePicture() {
+    const { width, height } = tracker.targetBounds;
+    const data = tracker.screenshot();
+    if (!width || data.length !== width * height * 4) throw new Error(`picture of ${data.length} bytes for a window of ${width} x ${height}`);
+    return { data, width, height };
+  }
+
+  /** Where a point on the screen, in Electron's scaled pixels, is in such a picture. */
+  toPicture(point) {
+    const { x, y } = process.platform === 'win32' ? screen.dipToScreenPoint(point) : point;
+    return { x: x - tracker.targetBounds.x, y: y - tracker.targetBounds.y };
+  }
+
   focus() {
     tracker.focusTarget();
   }

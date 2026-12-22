@@ -35,12 +35,12 @@ static HBITMAP grab(int x, int y, int w, int h) {
   SelectObject(memory, old); DeleteDC(memory); ReleaseDC(NULL, screen); return b;
 }
 static int near_(int a, int b) { return abs(a - b) <= 8; }
-/** Share of an area that has the background colour of the card and the table, #18181b. */
-static double fill(int x, int y, int w, int h) {
+/** Share of an area that has a colour, or nearly. */
+static double fill(int x, int y, int w, int h, int red, int green, int blue) {
   if (w <= 0 || h <= 0) return 0;
   HBITMAP b = grab(x, y, w, h); BITMAPINFO info = { .bmiHeader = { sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB } };
   unsigned char *p = malloc((size_t)w * h * 4); HDC dc = GetDC(NULL); GetDIBits(dc, b, 0, h, p, &info, DIB_RGB_COLORS); ReleaseDC(NULL, dc);
-  int n = 0; for (int i = 0; i < w * h; i++) n += near_(p[i * 4 + 2], 0x18) && near_(p[i * 4 + 1], 0x18) && near_(p[i * 4], 0x1b);
+  int n = 0; for (int i = 0; i < w * h; i++) n += near_(p[i * 4 + 2], red) && near_(p[i * 4 + 1], green) && near_(p[i * 4], blue);
   free(p); DeleteObject(b); return (double)n / (w * h);
 }
 static void title(HWND w, char *out, int n) { WCHAR t[200] = L""; GetWindowTextW(w, t, 200); if (!WideCharToMultiByte(CP_UTF8, 0, t, -1, out, n, NULL, NULL)) *out = 0; }
@@ -58,14 +58,14 @@ int main(void) {
   char line[2000], word[20], rest[1900];
   while (fgets(line, sizeof line, stdin)) {
     line[strcspn(line, "\r\n")] = 0; *word = *rest = 0; sscanf(line, "%19s %1899[^\n]", word, rest);
-    int a = 0, b = 0, c = 0, d = 0; sscanf(rest, "%d %d %d %d", &a, &b, &c, &d);
+    int a = 0, b = 0, c = 0, d = 0, red = 0x18, green = 0x18, blue = 0x1b; sscanf(rest, "%d %d %d %d %d %d %d", &a, &b, &c, &d, &red, &green, &blue); // the usual colour is the card's and the table's
     if (!strcmp(word, "down")) key(a, 0);
     else if (!strcmp(word, "up")) key(a, 1);
     else if (!strcmp(word, "move")) mouse(a, b, 0);
     else if (!strcmp(word, "click")) { mouse(0, 0, MOUSEEVENTF_LEFTDOWN); Sleep(40); mouse(0, 0, MOUSEEVENTF_LEFTUP); }
     else if (!strcmp(word, "front")) { char t[600]; title(GetForegroundWindow(), t, sizeof t); printf("%s", t); }
     else if (!strcmp(word, "windows")) EnumWindows(list, 0); // topmost first
-    else if (!strcmp(word, "fill")) printf("%.3f", fill(a, b, c, d));
+    else if (!strcmp(word, "fill")) printf("%.3f", fill(a, b, c, d, red, green, blue));
     else if (!strcmp(word, "size")) {
       if (a) { DEVMODEW m = { .dmSize = sizeof m }; m.dmPelsWidth = a; m.dmPelsHeight = b; m.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT; ChangeDisplaySettingsW(&m, 0); Sleep(500); }
       printf("%d %d", GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));

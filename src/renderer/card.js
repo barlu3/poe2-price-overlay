@@ -8,7 +8,7 @@ import { OLD_DATA_HOURS, dataAge, priceTag, timeOf, trend } from './parts.js';
 export function renderCard(root, view, { dataset, status }, settings) {
   const item = dataset && findItem(dataset.items, view.item);
   root.replaceChildren(
-    ...(item ? priced(item, view.item.stack, dataset, settings) : unpriced(view.item, dataset, status)),
+    ...(item ? priced(item, view.item.stack, dataset, settings) : unpriced(view.item, dataset, status, settings)),
     h(
       'p',
       { class: 'hint' },
@@ -45,8 +45,8 @@ function priced(item, stack, dataset, settings) {
   ].filter(Boolean);
 }
 
-function unpriced(gameItem, dataset, status) {
-  const reason = dataset ? explainMissing(gameItem, dataset) : status.error ? capitalise(status.error) : 'Loading prices…';
+function unpriced(gameItem, dataset, status, settings) {
+  const reason = dataset ? explainMissing(gameItem, dataset, displayHotkey(settings.checkHotkey)) : status.error ? capitalise(status.error) : 'Loading prices…';
   return [h('h1', {}, gameItem.name), h('p', {}, reason)];
 }
 

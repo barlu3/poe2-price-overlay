@@ -1,13 +1,18 @@
-// Entry point. Connects the pieces and decides what a hotkey press means:
+// Entry point. Connects the pieces and decides what a hotkey press means.
+//
+// The first hotkey is for prices on the Currency Exchange:
 //
 //   over an item             price card next to the cursor
 //   over the same item again full table with that item selected
 //   over nothing             full table, ready to search
 //   while the table is open  back to the game
 //
-//   GameWindow   is the game focused, and where is it?
-//   ItemGrabber  which item is under the cursor?
-//   PriceService what does everything cost?
+// The second one looks the item under the cursor up on the trade site (see item-check.js).
+//
+//   GameWindow   is the game focused, where is it, and what does it show?
+//   ItemGrabber  which item is under the cursor? (first hotkey, through the clipboard)
+//   ItemCheck    what is the item under the cursor worth? (second hotkey, from a picture)
+//   PriceService what does everything on the exchange cost?
 //   Overlay      the window that shows it (page in ../renderer)
 
 import { appendFileSync, writeFileSync } from 'node:fs';
@@ -17,13 +22,18 @@ import { fileURLToPath } from 'node:url';
 import { app, clipboard, globalShortcut, ipcMain, Menu, net, screen, session, shell, Tray } from 'electron';
 import uiohook from 'uiohook-napi';
 import { TapFilter, displayHotkey, parseHotkey, toAccelerator } from '../shared/hotkey.js';
+import { PriceCheck } from '../trade/price-check.js';
+import { TradeSite } from '../trade/site.js';
 import { GameWindow } from './game-window.js';
+import { ItemCheck } from './item-check.js';
 import { ItemGrabber } from './item-grabber.js';
 import { Overlay } from './overlay.js';
 import { PriceService } from './prices.js';
 import { Settings } from './settings.js';
+import { TooltipReader } from './tooltip-reader.js';
 
 const API = process.env.POE2_OVERLAY_API ?? 'https://api.poe2scout.com';
+const TRADE = process.env.POE2_OVERLAY_TRADE ?? 'https://www.pathofexile.com';
 const SITE = 'https://poe2scout.com';
 const TRAY_ICON = fileURLToPath(new URL('../../assets/tray.png', import.meta.url));
 
@@ -65,29 +75,37 @@ function start() {
     cacheDir: userData,
     league: settings.get('league'),
   });
+  const trade = new TradeSite({ fetch: net.fetch, base: TRADE, userAgent: userAgent(''), cacheDir: userData });
+  const itemCheck = new ItemCheck({ game, overlay, prices, settings, log, reader: new TooltipReader(), check: new PriceCheck(trade) });
 
-  // ---- Hotkey -------------------------------------------------------------------------------
+  // ---- Hotkeys ------------------------------------------------------------------------------
 
-  let hotkeyOn = false;
-  let hotkeyTaken = false;
-  let hotkeyPaused = false; // while the player is choosing a new one
+  const hotkeys = { hotkey: onHotkey, checkHotkey: onCheckHotkey };
+  let hotkeysOn = false;
+  let hotkeysPaused = false; // while the player is choosing a new one
+  let takenHotkeys = [];
 
-  /** Claims the hotkey only while the game or the overlay is focused, so other programs keep it. */
-  function syncHotkey() {
-    const wanted = (game.hasFocus || overlay.hasFocus) && !hotkeyPaused;
-    if (wanted === hotkeyOn) return;
-    if (!wanted) {
-      globalShortcut.unregisterAll();
-      hotkeyOn = false;
-      return;
-    }
-    hotkeyOn = globalShortcut.register(toAccelerator(settings.get('hotkey')), onHotkey);
-    const taken = !hotkeyOn;
-    if (taken !== hotkeyTaken) {
-      hotkeyTaken = taken;
-      if (taken) log(`${settings.get('hotkey')} is already taken by another program`);
+  /** Claims the hotkeys only while the game or the overlay is focused, so other programs keep them. */
+  function syncHotkeys() {
+    const wanted = (game.hasFocus || overlay.hasFocus) && !hotkeysPaused;
+    if (wanted === hotkeysOn) return;
+    hotkeysOn = wanted;
+    globalShortcut.unregisterAll();
+    if (!wanted) return;
+    const taken = Object.keys(hotkeys)
+      .filter((name) => !globalShortcut.register(toAccelerator(settings.get(name)), hotkeys[name]))
+      .map((name) => settings.get(name));
+    if (String(taken) !== String(takenHotkeys)) {
+      takenHotkeys = taken;
+      if (taken.length) log(`${taken.join(' and ')} already taken by another program`);
       sendSettings();
     }
+  }
+
+  const checkTaps = new TapFilter();
+  async function onCheckHotkey() {
+    const tap = checkTaps.trigger();
+    if (tap && (await tap) && game.hasFocus) itemCheck.start();
   }
 
   async function onHotkey() {
@@ -163,25 +181,26 @@ function start() {
     gameMissedRelease = true;
   });
 
-  overlay.on('focus', syncHotkey);
+  overlay.on('focus', syncHotkeys);
   // Focus moving between the game and the overlay passes through a moment where neither has it.
-  overlay.on('blur', () => setTimeout(syncHotkey, 50));
+  overlay.on('blur', () => setTimeout(syncHotkeys, 50));
 
   game.on('found', () => {
     log(`game window found${game.needsAdmin ? ', but it runs as administrator' : ''}`);
     prices.refreshIfStale();
+    itemCheck.prepare();
     sendSettings();
   });
   game.on('focus', () => {
-    syncHotkey();
+    syncHotkeys();
     if (gameMissedRelease) {
       gameMissedRelease = false;
       for (const mod of parseHotkey(settings.get('hotkey')).mods) grabber.toggleKey(mod, 'up');
     }
   });
   game.on('blur', () => {
-    if (overlay.mode === 'card') overlay.hide();
-    setTimeout(syncHotkey, 50);
+    if (overlay.mode !== 'table') overlay.hide();
+    setTimeout(syncHotkeys, 50);
   });
 
   // ---- Page ---------------------------------------------------------------------------------
@@ -192,10 +211,11 @@ function start() {
   const sendSettings = () => {
     overlay.send('settings', {
       hotkey: settings.get('hotkey'),
+      checkHotkey: settings.get('checkHotkey'),
       reference: settings.get('reference'),
       version: app.getVersion(),
       gameFound: game.isFound,
-      hotkeyTaken,
+      takenHotkeys,
       needsAdmin: game.needsAdmin,
     });
   };
@@ -221,16 +241,16 @@ function start() {
       settings.set('league', league === prices.defaultLeague ? null : league);
       prices.setLeague(settings.get('league'));
     },
-    pauseHotkey(paused) {
-      hotkeyPaused = paused;
-      syncHotkey();
+    pauseHotkeys(paused) {
+      hotkeysPaused = paused;
+      syncHotkeys();
     },
-    setHotkey(hotkey) {
-      settings.set('hotkey', hotkey);
-      hotkeyPaused = false;
-      globalShortcut.unregisterAll();
-      hotkeyOn = false;
-      syncHotkey();
+    /** @param name  "hotkey" or "checkHotkey", as in the settings */
+    setHotkey({ name, hotkey }) {
+      settings.set(name, hotkey);
+      hotkeysPaused = false;
+      hotkeysOn = false;
+      syncHotkeys();
       sendSettings();
       updateTray();
     },
@@ -246,7 +266,8 @@ function start() {
 
   const tray = new Tray(TRAY_ICON);
   function updateTray() {
-    tray.setToolTip(`PoE2 prices: ${displayHotkey(settings.get('hotkey'))} in game`);
+    const [exchange, check] = ['hotkey', 'checkHotkey'].map((name) => displayHotkey(settings.get(name)));
+    tray.setToolTip(`PoE2 prices. In game: ${exchange} for currency, ${check} for the value of an item`);
   }
   updateTray();
   tray.setContextMenu(

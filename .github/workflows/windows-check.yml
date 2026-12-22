@@ -1,31 +1,28 @@
-# Temporary: installs the finished setup file on a real Windows machine and uses the app there.
+# Temporary: builds the app, installs it on a real Windows machine and uses it there.
 name: Check the installer on Windows
 on:
   push:
     branches: [windows-check]
 permissions:
   contents: read
-  actions: read
 jobs:
   check:
     runs-on: windows-latest
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - uses: actions/download-artifact@v8
-        with:
-          run-id: 51059477010
-          github-token: ${{ github.token }}
-          name: PoE2-Price-Overlay-Setup.exe
-          path: installer
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      # Without compression, as nobody downloads this one
+      - run: npx electron-builder --win nsis --publish never -c.compression=store
       - name: Compile the stand-in game and the helper
         shell: bash
         working-directory: windows-check
         run: |
-          gcc -O2 game.c -o game.exe -lgdi32 -mwindows
+          gcc -O2 game.c -o game.exe -lgdi32 -lgdiplus -mwindows
           gcc -O2 hands.c -o hands.exe -lgdi32 -lgdiplus -ldwmapi -lshcore
-          ls -l ../installer && sha256sum ../installer/*.exe
-      - run: node windows-check/check.mjs installer/PoE2-Price-Overlay-Setup.exe
+      - run: node windows-check/check.mjs dist/PoE2-Price-Overlay-Setup.exe

@@ -91,8 +91,8 @@ test('clipboard items are matched to exchange items', () => {
   assert.equal(findItem(catalogue, { name: 'Hinekora’s Lock', baseType: null }).name, "Hinekora's Lock");
   assert.equal(findItem(catalogue, { name: 'Doom Thirst', baseType: 'Warmonger Bow' }), null);
   const dataset = { league: { value: 'Test League' }, failed: [] };
-  assert.match(explainMissing({ rarity: 'Unique' }, dataset), /Uniques/);
-  assert.match(explainMissing({ rarity: 'Rare' }, dataset), /Gear/);
+  assert.match(explainMissing({ rarity: 'Unique' }, dataset, 'Ctrl+D'), /^Uniques are not .* press Ctrl\+D/);
+  assert.match(explainMissing({ rarity: 'Rare' }, dataset, 'F8'), /^Gear is not .* press F8/);
   assert.match(explainMissing({ rarity: 'Currency' }, dataset), /Test League/);
   assert.match(explainMissing({ rarity: 'Currency' }, { ...dataset, failed: ['Runes'] }), /Runes could not be loaded/);
 });

@@ -1,9 +1,11 @@
 // The page inside the overlay window: the price table and everything around it.
-// The hover card is in card.js. Messages to and from the main process go through `bridge`.
+// The two things shown beside an item are in card.js (exchange price) and check.js (value and
+// offers on the trade site). Messages to and from the main process go through `bridge`.
 
 import { displayHotkey, hotkeyFromEvent, hotkeyProblem } from '../shared/hotkey.js';
 import { explainMissing, findItem, formatPrice, formatRate, quote, searchItems } from '../shared/pricing.js';
 import { renderCard } from './card.js';
+import { renderCheck } from './check.js';
 import { h, hideTip, icon } from './dom.js';
 import { OLD_DATA_HOURS, dataAge, priceTag, timeOf, trend } from './parts.js';
 
@@ -11,7 +13,7 @@ const $ = (id) => document.getElementById(id);
 
 // Latest state from the main process.
 let data = { dataset: null, leagues: [], status: { loading: true, error: null } };
-let settings = { hotkey: '', reference: 'exalted' };
+let settings = { hotkey: '', checkHotkey: '', takenHotkeys: [], reference: 'exalted' };
 let view = { mode: 'hidden' };
 
 // What the player is looking at in the table.
@@ -21,7 +23,7 @@ let searchSort = null; // null keeps search results in order of relevance
 let selectedId = null;
 let quantity = 1;
 let gameItem = null; // an item from the game that is still to be looked up or has no price
-let choosingHotkey = false;
+let choosingHotkey = null; // the setting a new key is being chosen for
 
 bridge.on('data', (next) => {
   data = next;
@@ -58,6 +60,7 @@ function openTable(item) {
 
 function render() {
   if (view.mode === 'card') return renderCard($('card'), view, data, settings);
+  if (view.mode === 'check') return renderCheck($('check'), view, data, settings);
   if (view.mode !== 'table') return;
 
   const focused = document.activeElement.id;
@@ -123,8 +126,8 @@ function renderHeader() {
     ),
   );
   if (!choosingHotkey) {
-    $('hotkey').textContent = displayHotkey(settings.hotkey);
-    $('hotkey-help').textContent = 'Click to change. Works while the game is focused.';
+    for (const button of document.querySelectorAll('.hotkey')) button.textContent = displayHotkey(settings[button.id]);
+    $('hotkey-help').textContent = 'Click one to change it. They work while the game is focused.';
   }
   $('version').textContent = `Version ${settings.version}`;
 }
@@ -135,8 +138,8 @@ function renderNotices() {
   if (settings.needsAdmin) {
     notices.push('Path of Exile 2 is running as administrator, so items can\'t be read from it. Restart this app as administrator too.');
   }
-  if (settings.hotkeyTaken) {
-    notices.push(`${displayHotkey(settings.hotkey)} is already used by another program. Choose a different hotkey in settings.`);
+  for (const hotkey of settings.takenHotkeys) {
+    notices.push(`${displayHotkey(hotkey)} is already used by another program. Choose a different hotkey in settings.`);
   }
   if (dataset && status.error) {
     notices.push(['Could not refresh: ', status.error, '. ', retryButton()]);
@@ -240,7 +243,7 @@ function renderDetail() {
   const { dataset } = data;
   const item = dataset?.items.find(({ id }) => id === selectedId);
   if (!item) {
-    const text = gameItem && dataset ? h('span', {}, h('b', {}, gameItem.name), `  ${explainMissing(gameItem, dataset)}`) : 'Select an item to see what a stack is worth.';
+    const text = gameItem && dataset ? h('span', {}, h('b', {}, gameItem.name), `  ${explainMissing(gameItem, dataset, displayHotkey(settings.checkHotkey))}`) : 'Select an item to see what a stack is worth.';
     $('detail').replaceChildren(h('p', { class: 'hint' }, text));
     return;
   }
@@ -286,8 +289,10 @@ function renderFooter() {
     dataset?.tradesUntil ? `, up to ${timeOf(dataset.tradesUntil)}` : '',
     status.loading ? '  ·  Refreshing…' : '',
   );
-  const hotkey = displayHotkey(settings.hotkey);
-  $('keys').textContent = settings.gameFound ? `${hotkey} in game  ·  Esc to close` : `Waiting for Path of Exile 2  ·  ${hotkey} opens this in game`;
+  const [hotkey, checkHotkey] = [settings.hotkey, settings.checkHotkey].map(displayHotkey);
+  $('keys').textContent = settings.gameFound
+    ? `${checkHotkey} over any item for its value  ·  Esc to close`
+    : `Waiting for Path of Exile 2  ·  In game: ${hotkey} opens this, ${checkHotkey} values an item`;
 }
 
 // ---- Interaction ------------------------------------------------------------------------------
@@ -393,32 +398,36 @@ document.addEventListener('keydown', (event) => {
 
 // ---- Choosing a hotkey ------------------------------------------------------------------------
 
-$('hotkey').addEventListener('click', () => {
-  choosingHotkey = true;
-  // Otherwise pressing the current hotkey would close the table instead of arriving here.
-  bridge.send('pauseHotkey', true);
-  $('hotkey').textContent = 'Press keys…';
-  $('hotkey-help').textContent = 'For example Ctrl+G, Alt+D or F7. Esc keeps the current one.';
-});
+for (const button of document.querySelectorAll('.hotkey')) {
+  button.addEventListener('click', () => {
+    stopChoosingHotkey();
+    choosingHotkey = button.id;
+    // Otherwise pressing the current hotkey would close the table instead of arriving here.
+    bridge.send('pauseHotkeys', true);
+    button.textContent = 'Press keys…';
+    $('hotkey-help').textContent = 'For example Ctrl+G, Alt+D or F7. Esc keeps the current one.';
+  });
+}
 
 function chooseHotkey(event) {
   event.preventDefault();
   if (event.key === 'Escape') return stopChoosingHotkey();
   const hotkey = hotkeyFromEvent(event);
   if (!hotkey) return; // only Ctrl, Alt or Shift so far
-  const problem = hotkeyProblem(hotkey);
+  const other = choosingHotkey === 'hotkey' ? 'checkHotkey' : 'hotkey';
+  const problem = hotkeyProblem(hotkey) ?? (hotkey === settings[other] ? `${displayHotkey(hotkey)} is already the other hotkey.` : null);
   if (problem) {
     $('hotkey-help').textContent = problem;
     return;
   }
-  choosingHotkey = false;
-  bridge.send('setHotkey', hotkey);
+  bridge.send('setHotkey', { name: choosingHotkey, hotkey });
+  choosingHotkey = null;
 }
 
 function stopChoosingHotkey() {
   if (!choosingHotkey) return;
-  choosingHotkey = false;
-  bridge.send('pauseHotkey', false);
+  choosingHotkey = null;
+  bridge.send('pauseHotkeys', false);
   renderHeader();
 }
 

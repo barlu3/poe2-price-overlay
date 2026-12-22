@@ -19,6 +19,7 @@ const CATALOGUE = {
     ['Exalted Orb', 'exalted', 1, 812330, 0],
     ['Orb of Annulment', 'annul', 11.71, 35970, 0.171],
     ["Artificer's Orb", 'artificers', 0.42, 20114, -0.05],
+    ["Gemcutter's Prism", 'gcp', 3.1, 9120, 0.012],
     ['Scroll of Wisdom', 'wisdom', 0.0034, 990210, -0.12],
     ['Albino Rhoa Feather', 'albino-rhoa-feather', 640, 2, 0.4, { lastTradedStepsAgo: 3 }],
   ]],
