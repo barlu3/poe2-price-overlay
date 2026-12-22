@@ -5,13 +5,20 @@ Currency Exchange. Prices come from [poe2scout](https://poe2scout.com).
 
 ## Installing it
 
-Download `PoE2-Price-Overlay-Setup.exe` from the [latest release](../../releases/latest) and run it.
-It installs for your Windows user only, needs no admin rights, and can be removed from Windows' list
-of installed apps.
+You need a Windows PC with [Node.js](https://nodejs.org) 22.12 or newer.
 
-Windows will probably warn about an unknown publisher, because the program is not signed with a paid
-certificate. **More info**, then **Run anyway** continues. If you would rather not trust a ready-made
-program, build it yourself from this source: see [Development](#development).
+1. On the repository's page, click **Code**, then **Download ZIP**, and unzip it. Cloning it works
+   too.
+2. Open the unzipped folder in File Explorer, click its address bar, type `cmd` and press Enter.
+   PowerShell blocks `npm` on many PCs, which is why this uses the Command Prompt.
+3. Run `npm install`, then `npm start`. The price table opens after a few seconds.
+
+Started this way, the app runs for as long as the Command Prompt stays open. To get a normal program
+with a desktop shortcut, run `npm run dist` once. A few minutes later, run
+`dist\PoE2-Price-Overlay-Setup.exe`. It installs for your Windows user only, needs no admin rights,
+and can be removed from Windows' list of installed apps.
+
+npm reports a few vulnerabilities. They are in the tools that build the installer, not in the app.
 
 The app sits in the tray next to the clock. It does not start with Windows by itself.
 
@@ -80,8 +87,6 @@ Grinding Gear Games does not approve individual tools. This is the same method t
 price checkers use, but the risk of using any third-party tool is yours.
 
 ## Development
-
-Needs [Node.js](https://nodejs.org) 22 or newer.
 
 ```bash
 npm install
