@@ -1,0 +1,49 @@
+{
+  "name": "poe2-price-overlay",
+  "productName": "PoE2 Price Overlay",
+  "version": "1.0.0",
+  "description": "Hotkey overlay that shows Path of Exile 2 currency exchange prices from poe2scout",
+  "author": "poe2-price-overlay",
+  "private": true,
+  "type": "module",
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test \"test/*.test.js\"",
+    "dist": "electron-builder --win --publish never"
+  },
+  "dependencies": {
+    "electron-overlay-window": "5.0.1",
+    "uiohook-napi": "1.5.5"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "local.poe2-price-overlay",
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "!**/prebuilds/{darwin,linux}-*/**",
+      "!**/prebuilds/win32-arm64/**",
+      "!**/*.{md,ts,map}"
+    ],
+    "electronLanguages": [
+      "en-US"
+    ],
+    "npmRebuild": false,
+    "win": {
+      "target": "nsis",
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "packElevateHelper": false,
+      "differentialPackage": false,
+      "artifactName": "PoE2-Price-Overlay-Setup.${ext}"
+    },
+    "publish": null
+  }
+}

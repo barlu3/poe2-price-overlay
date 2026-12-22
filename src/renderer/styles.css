@@ -1,0 +1,604 @@
+:root {
+  color-scheme: dark;
+  --rail: #0e0e10;
+  --surface: #18181b;
+  --raised: #27272a;
+  --line: #2e2e33;
+  --text: #f4f4f5;
+  --muted: #a1a1aa;
+  --accent: #6eb9f7;
+  --selected: #1c3247;
+  --up: #34d399;
+  --down: #f87171;
+  --warn: #fbbf24;
+
+  /* Follows the height of the game window, like the game's own interface does. */
+  font: clamp(14px, 1.5vh, 32px) / 1.4 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  scrollbar-width: thin;
+  scrollbar-color: #52525b transparent;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  height: 100vh;
+  overflow: hidden;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+body:not([data-mode='table']) :is(#panel, #backdrop),
+body:not([data-mode='card']) #card {
+  display: none;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* ---- Controls ---- */
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  height: 2.2rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+  background: var(--raised);
+  white-space: nowrap;
+}
+
+button:hover {
+  border-color: #52525b;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+button.square {
+  width: 2.2rem;
+  padding: 0;
+  justify-content: center;
+}
+
+button.link {
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+}
+
+button.link:hover {
+  text-decoration: underline;
+}
+
+svg:not(.spark) {
+  width: 1.15rem;
+  height: 1.15rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.icon {
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  object-fit: contain;
+}
+
+.orb {
+  flex: none;
+  width: 1.35rem;
+  height: 1.35rem;
+  object-fit: contain;
+}
+
+.letter {
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--raised);
+  color: var(--muted);
+  font-size: 0.8em;
+  text-transform: uppercase;
+}
+
+.hint {
+  color: var(--muted);
+}
+
+.warning {
+  color: var(--warn);
+}
+
+/* ---- Table view ---- */
+
+#backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgb(0 0 0 / 45%);
+}
+
+#panel {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(67.5rem, 94vw);
+  /* Tall enough to list all of poe2scout's categories without scrolling. */
+  height: min(56rem, 88vh);
+  display: grid;
+  grid-template: auto auto minmax(0, 1fr) auto auto / 14rem minmax(0, 1fr);
+  border: 1px solid #3f3f46;
+  border-radius: 0.6rem;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+header,
+#notices,
+#detail,
+footer {
+  grid-column: 1 / -1;
+}
+
+header {
+  display: flex;
+  gap: 0.6rem;
+  padding: 0.7rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--rail);
+}
+
+.search {
+  flex: 1;
+  position: relative;
+  display: flex;
+}
+
+.search svg {
+  position: absolute;
+  left: 0.7rem;
+  top: 0.52rem;
+  color: var(--muted);
+}
+
+input {
+  height: 2.2rem;
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+  background: var(--surface);
+  user-select: text;
+}
+
+#search {
+  width: 100%;
+  padding: 0 0.75rem 0 2.4rem;
+}
+
+::placeholder {
+  color: var(--muted);
+}
+
+.menu {
+  position: relative;
+}
+
+.popover {
+  position: absolute;
+  z-index: 2;
+  top: calc(100% + 0.35rem);
+  right: 0;
+  padding: 0.35rem;
+  border: 1px solid #3f3f46;
+  border-radius: 0.5rem;
+  background: var(--raised);
+  box-shadow: 0 0.6rem 1.6rem rgb(0 0 0 / 55%);
+}
+
+#league-list {
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+#league-list button {
+  display: flex;
+  width: 100%;
+  border-color: transparent;
+}
+
+#league-list button:hover {
+  background: #3f3f46;
+}
+
+#league-list button[aria-selected='true'] {
+  color: var(--accent);
+}
+
+#settings {
+  width: 19rem;
+  padding: 0.9rem;
+}
+
+.setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.setting button:not(.link) {
+  background: var(--surface);
+}
+
+#settings .hint {
+  margin: 0.4rem 0 1rem;
+  font-size: 0.9em;
+}
+
+#settings #version {
+  margin-bottom: 0;
+}
+
+#units {
+  display: flex;
+}
+
+#units button {
+  border-radius: 0;
+  margin-left: -1px;
+  background: var(--surface);
+  color: var(--muted);
+}
+
+#units button:first-child {
+  margin-left: 0;
+  border-radius: 0.4rem 0 0 0.4rem;
+}
+
+#units button:last-child {
+  border-radius: 0 0.4rem 0.4rem 0;
+}
+
+#units [aria-checked='true'] {
+  background: var(--selected);
+  color: var(--text);
+}
+
+#notices p {
+  padding: 0.45rem 0.9rem;
+  border-bottom: 1px solid var(--line);
+  background: #2b2412;
+  color: var(--warn);
+}
+
+#categories {
+  overflow-y: auto;
+  padding: 0.35rem 0;
+  border-right: 1px solid var(--line);
+  background: var(--rail);
+}
+
+#categories button {
+  display: flex;
+  width: 100%;
+  height: auto;
+  min-height: 2.5rem;
+  padding: 0.3rem 0.9rem;
+  gap: 0.75rem;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  text-align: left;
+  white-space: normal;
+}
+
+#categories .icon {
+  width: 1.6rem;
+  height: 1.6rem;
+}
+
+#categories button:hover {
+  background: #1f1f23;
+}
+
+#categories [aria-current] {
+  background: var(--selected);
+}
+
+#list {
+  overflow-y: auto;
+}
+
+table {
+  width: 100%;
+  /* Fixed widths, so columns stay put when switching category or searching. */
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+th[data-sort='price'] {
+  width: 11rem;
+}
+
+th[data-sort='traded'] {
+  width: 8.5rem;
+}
+
+th[data-sort='change'] {
+  width: 15rem;
+}
+
+th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  font-weight: 400;
+}
+
+th button {
+  width: 100%;
+  height: 2.6rem;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+}
+
+th button:hover,
+th:not([aria-sort='none']) button {
+  color: var(--text);
+}
+
+th:not([aria-sort='none']) button::after {
+  content: '↓';
+}
+
+th[aria-sort='ascending'] button::after {
+  content: '↑';
+}
+
+th:is([data-sort='price'], [data-sort='traded']) button {
+  justify-content: flex-end;
+}
+
+td {
+  height: 3rem;
+  padding: 0 0.75rem;
+  border-bottom: 1px solid var(--line);
+}
+
+tr {
+  scroll-margin: 2.7rem 0 0.5rem;
+}
+
+tbody tr:hover {
+  background: #1f1f23;
+}
+
+tr[aria-selected='true'] {
+  background: var(--selected) !important;
+}
+
+td.name {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+td.price,
+td.traded {
+  text-align: right;
+  white-space: nowrap;
+}
+
+td.traded {
+  color: var(--muted);
+}
+
+.price-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  position: relative;
+  white-space: nowrap;
+}
+
+.doubt {
+  display: inline-grid;
+  place-items: center;
+  width: 1.15rem;
+  height: 1.15rem;
+  margin-right: 0.5rem;
+  border-radius: 50%;
+  background: #42330c;
+  color: var(--warn);
+  font-size: 0.8em;
+  font-weight: 700;
+}
+
+.trend {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.spark {
+  width: 7rem;
+  height: 1.875rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.spark circle {
+  fill: currentColor;
+  stroke: none;
+}
+
+.change {
+  min-width: 4rem;
+}
+
+.up {
+  color: var(--up);
+}
+
+.down {
+  color: var(--down);
+}
+
+.flat {
+  color: var(--muted);
+}
+
+#empty {
+  padding: 3rem 1rem;
+  text-align: center;
+  color: var(--muted);
+}
+
+#detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.3rem 1rem;
+  min-height: 3.6rem;
+  padding: 0.6rem 0.9rem;
+  border-top: 1px solid var(--line);
+  background: var(--raised);
+}
+
+.sum,
+#totals {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.6rem;
+}
+
+#totals {
+  gap: 0.3rem 1.2rem;
+}
+
+#quantity {
+  width: 6rem;
+  padding: 0 0.6rem;
+  text-align: right;
+}
+
+.rate {
+  color: var(--muted);
+}
+
+#detail .warning {
+  width: 100%;
+}
+
+footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.45rem 0.9rem;
+  border-top: 1px solid var(--line);
+  background: var(--rail);
+  color: var(--muted);
+  font-size: 0.9em;
+  white-space: pre;
+}
+
+/* ---- Card view ---- */
+
+#card {
+  position: fixed;
+  width: max-content;
+  max-width: 24rem;
+  padding: 0.8rem 1rem;
+  border: 1px solid #3f3f46;
+  border-radius: 0.6rem;
+  background: var(--surface);
+}
+
+#card h1 {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 1.05em;
+  font-weight: 600;
+}
+
+#card p,
+#card .stack {
+  margin-top: 0.35rem;
+}
+
+#card .headline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.5rem;
+  margin-top: 0.4rem;
+}
+
+#card .headline .price-tag {
+  font-size: 1.5em;
+}
+
+#card .stack {
+  display: flex;
+  justify-content: space-between;
+  padding: 0.4rem 0;
+  border-block: 1px solid var(--line);
+}
+
+#card .muted {
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+
+#card .hint {
+  font-size: 0.85em;
+}
+
+#tip {
+  position: fixed;
+  z-index: 3;
+  max-width: 22rem;
+  padding: 0.35rem 0.6rem;
+  border: 1px solid #52525b;
+  border-radius: 0.4rem;
+  background: #09090b;
+  font-size: 0.9em;
+  pointer-events: none;
+}

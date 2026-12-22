@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src https: data:">
+    <title>PoE2 Price Overlay</title>
+    <link rel="stylesheet" href="styles.css">
+    <script type="module" src="app.js"></script>
+  </head>
+  <body data-mode="hidden">
+    <div id="backdrop"></div>
+
+    <section id="panel" role="dialog" aria-label="Currency Exchange prices">
+      <header>
+        <label class="search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 5 5"/></svg>
+          <input id="search" type="text" placeholder="Search all items" autocomplete="off" spellcheck="false" aria-label="Search all items">
+        </label>
+        <div class="menu">
+          <button id="league-button" type="button" aria-haspopup="listbox" aria-expanded="false">
+            <span id="league-name"></span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+          </button>
+          <div id="league-list" class="popover" role="listbox" aria-label="League" hidden></div>
+        </div>
+        <div id="units" role="radiogroup" aria-label="Currency for small prices"></div>
+        <div class="menu">
+          <button id="settings-button" class="square" type="button" aria-label="Settings" aria-expanded="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></svg>
+          </button>
+          <div id="settings" class="popover" hidden>
+            <div class="setting">
+              <span>Hotkey</span>
+              <button id="hotkey" type="button"></button>
+            </div>
+            <p id="hotkey-help" class="hint"></p>
+            <div class="setting">
+              <button id="show-log" class="link" type="button">Show log file</button>
+              <button id="quit" type="button">Quit app</button>
+            </div>
+            <p id="version" class="hint"></p>
+          </div>
+        </div>
+        <button id="close" class="square" type="button" aria-label="Close" data-tip="Close (Esc). The app keeps running in the tray.">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </header>
+
+      <div id="notices"></div>
+
+      <nav id="categories" aria-label="Categories"></nav>
+
+      <div id="list">
+        <table>
+          <thead>
+            <tr>
+              <th data-sort="name"><button type="button">Item</button></th>
+              <th data-sort="price"><button type="button">Price</button></th>
+              <th data-sort="traded"><button type="button" data-tip="Units traded in the item's last recorded hour">Traded / h</button></th>
+              <th data-sort="change"><button type="button">Last 2 days</button></th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <div id="empty" hidden></div>
+      </div>
+
+      <div id="detail" aria-live="polite"></div>
+
+      <footer>
+        <span id="freshness"></span>
+        <span id="keys"></span>
+      </footer>
+    </section>
+
+    <section id="card"></section>
+    <div id="tip" role="tooltip" hidden></div>
+  </body>
+</html>

@@ -1,0 +1,306 @@
+// Entry point. Connects the pieces and decides what a hotkey press means:
+//
+//   over an item             price card next to the cursor
+//   over the same item again full table with that item selected
+//   over nothing             full table, ready to search
+//   while the table is open  back to the game
+//
+//   GameWindow   is the game focused, and where is it?
+//   ItemGrabber  which item is under the cursor?
+//   PriceService what does everything cost?
+//   Overlay      the window that shows it (page in ../renderer)
+
+import { appendFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { app, clipboard, globalShortcut, ipcMain, Menu, net, screen, session, shell, Tray } from 'electron';
+import uiohook from 'uiohook-napi';
+import { TapFilter, displayHotkey, parseHotkey, toAccelerator } from '../shared/hotkey.js';
+import { GameWindow } from './game-window.js';
+import { ItemGrabber } from './item-grabber.js';
+import { Overlay } from './overlay.js';
+import { PriceService } from './prices.js';
+import { Settings } from './settings.js';
+
+const API = process.env.POE2_OVERLAY_API ?? 'https://api.poe2scout.com';
+const SITE = 'https://poe2scout.com';
+const TRAY_ICON = fileURLToPath(new URL('../../assets/tray.png', import.meta.url));
+
+// Copying normally takes a frame or two. After this long there is probably nothing under the
+// cursor, so open the table instead of making the player wait out the full timeout.
+const PROBABLY_NOTHING = 200;
+const MINUTE = 60_000;
+
+// Drawing on the CPU leaves the graphics card to the game. It also avoids transparent windows
+// turning black, which happens with some drivers.
+app.disableHardwareAcceleration();
+
+if (app.requestSingleInstanceLock()) {
+  // Not a top-level await: Electron only becomes ready once this module has finished loading.
+  app.whenReady().then(start);
+} else {
+  app.quit(); // the running instance gets "second-instance" and opens its table
+}
+
+function start() {
+  // Stops Chromium from downloading a spelling dictionary from Google. Turning the spell checker
+  // off is not enough: the download is already queued by the time that is possible.
+  session.defaultSession.setSpellCheckerLanguages([]);
+
+  const userData = app.getPath('userData');
+  const log = createLog(path.join(userData, 'overlay.log'));
+  const settings = new Settings(path.join(userData, 'settings.json'));
+  const game = new GameWindow();
+  const overlay = new Overlay();
+  const taps = new TapFilter();
+  const grabber = new ItemGrabber({
+    clipboard,
+    toggleKey: (key, direction) => uiohook.uIOhook.keyToggle(uiohook.UiohookKey[key], direction),
+  });
+  const prices = new PriceService({
+    fetch: net.fetch,
+    base: API,
+    userAgent: userAgent(settings.get('contact')),
+    cacheDir: userData,
+    league: settings.get('league'),
+  });
+
+  // ---- Hotkey -------------------------------------------------------------------------------
+
+  let hotkeyOn = false;
+  let hotkeyTaken = false;
+  let hotkeyPaused = false; // while the player is choosing a new one
+
+  /** Claims the hotkey only while the game or the overlay is focused, so other programs keep it. */
+  function syncHotkey() {
+    const wanted = (game.hasFocus || overlay.hasFocus) && !hotkeyPaused;
+    if (wanted === hotkeyOn) return;
+    if (!wanted) {
+      globalShortcut.unregisterAll();
+      hotkeyOn = false;
+      return;
+    }
+    hotkeyOn = globalShortcut.register(toAccelerator(settings.get('hotkey')), onHotkey);
+    const taken = !hotkeyOn;
+    if (taken !== hotkeyTaken) {
+      hotkeyTaken = taken;
+      if (taken) log(`${settings.get('hotkey')} is already taken by another program`);
+      sendSettings();
+    }
+  }
+
+  async function onHotkey() {
+    const tap = taps.trigger();
+    if (!tap) return;
+    if (overlay.mode === 'table') {
+      gameMissedRelease = false; // Ctrl is down right now, and must stay so for the next press
+      if (await tap) backToGame();
+      return;
+    }
+    if (!game.hasFocus) return;
+
+    const cursor = screen.getCursorScreenPoint();
+    const copy = grabber.grab(parseHotkey(settings.get('hotkey')));
+    if (!(await tap)) return;
+
+    const shown = overlay.cardItem;
+    const item = await Promise.race([copy, sleep(PROBABLY_NOTHING, 'waiting')]);
+    if (item === 'waiting') {
+      openTable(shown);
+      const late = await copy;
+      if (late && !shown && overlay.mode === 'table') overlay.send('view', { mode: 'table', item: late });
+      if (!late) log('no item under the cursor');
+    } else if (item && !isSameItem(item, shown)) {
+      overlay.showCard(game.bounds, item, cursor);
+    } else {
+      openTable(item ?? shown);
+    }
+  }
+
+  // ---- Overlay ------------------------------------------------------------------------------
+
+  let openedFromGame = false;
+
+  function openTable(item = null) {
+    openedFromGame = game.hasFocus;
+    const area = openedFromGame ? game.bounds : screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+    overlay.showTable(area, item);
+    if (openedFromGame) {
+      gameMissedRelease = true;
+      takeFocus();
+    }
+    prices.refreshIfStale();
+  }
+
+  /**
+   * Windows lets a program take the focus only if it got or sent the latest key press or click.
+   * Right after the hotkey that is a race: the player letting go of the keys counts as input to
+   * the game, and then the table would be open while the typing still goes to the game. Sending a
+   * key release makes this app the latest sender. The game ignores it, as that key is already up.
+   * https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-setforegroundwindow
+   */
+  async function takeFocus() {
+    const { key } = parseHotkey(settings.get('hotkey'));
+    for (let tries = 0; tries < 10; tries++) {
+      grabber.toggleKey(key, 'up');
+      overlay.window.focus();
+      await sleep(50);
+      if (!game.hasFocus || overlay.mode !== 'table') return;
+    }
+    log('Windows kept the focus on the game, so the table needs a click before typing');
+  }
+
+  function backToGame() {
+    overlay.hide();
+    if (openedFromGame && game.isFound) game.focus();
+  }
+
+  // The table takes the focus while the hotkey's Ctrl is still down. If it comes up before the
+  // game has the focus again, the game would go on treating it as pressed.
+  let gameMissedRelease = false;
+  overlay.on('modifierUp', () => {
+    gameMissedRelease = true;
+  });
+
+  overlay.on('focus', syncHotkey);
+  // Focus moving between the game and the overlay passes through a moment where neither has it.
+  overlay.on('blur', () => setTimeout(syncHotkey, 50));
+
+  game.on('found', () => {
+    log(`game window found${game.needsAdmin ? ', but it runs as administrator' : ''}`);
+    prices.refreshIfStale();
+    sendSettings();
+  });
+  game.on('focus', () => {
+    syncHotkey();
+    if (gameMissedRelease) {
+      gameMissedRelease = false;
+      for (const mod of parseHotkey(settings.get('hotkey')).mods) grabber.toggleKey(mod, 'up');
+    }
+  });
+  game.on('blur', () => {
+    if (overlay.mode === 'card') overlay.hide();
+    setTimeout(syncHotkey, 50);
+  });
+
+  // ---- Page ---------------------------------------------------------------------------------
+
+  const sendData = () => {
+    overlay.send('data', { dataset: prices.dataset, leagues: prices.leagues, status: prices.status });
+  };
+  const sendSettings = () => {
+    overlay.send('settings', {
+      hotkey: settings.get('hotkey'),
+      reference: settings.get('reference'),
+      version: app.getVersion(),
+      gameFound: game.isFound,
+      hotkeyTaken,
+      needsAdmin: game.needsAdmin,
+    });
+  };
+
+  const requests = {
+    ready() {
+      sendSettings();
+      sendData();
+    },
+    blank: () => overlay.emit('blank'),
+    close: backToGame,
+    refresh: () => prices.refresh(),
+    openSite: () => shell.openExternal(SITE),
+    showLog: () => shell.showItemInFolder(log.file),
+    quit: () => app.quit(),
+    setReference(id) {
+      settings.set('reference', id);
+      sendSettings();
+    },
+    setLeague(league) {
+      // Picking the main league means "keep following it" rather than being stuck on it
+      // when the next one starts.
+      settings.set('league', league === prices.defaultLeague ? null : league);
+      prices.setLeague(settings.get('league'));
+    },
+    pauseHotkey(paused) {
+      hotkeyPaused = paused;
+      syncHotkey();
+    },
+    setHotkey(hotkey) {
+      settings.set('hotkey', hotkey);
+      hotkeyPaused = false;
+      globalShortcut.unregisterAll();
+      hotkeyOn = false;
+      syncHotkey();
+      sendSettings();
+      updateTray();
+    },
+  };
+  ipcMain.on('ui', (_event, type, payload) => requests[type]?.(payload));
+
+  prices.on('change', () => {
+    if (prices.status.error) log(prices.status.error);
+    sendData();
+  });
+
+  // ---- Tray ---------------------------------------------------------------------------------
+
+  const tray = new Tray(TRAY_ICON);
+  function updateTray() {
+    tray.setToolTip(`PoE2 prices: ${displayHotkey(settings.get('hotkey'))} in game`);
+  }
+  updateTray();
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: 'Open prices', click: () => openTable() },
+      { label: 'Refresh now', click: () => prices.refresh() },
+      { type: 'separator' },
+      { label: 'Quit', click: () => app.quit() },
+    ]),
+  );
+  tray.on('click', () => openTable());
+
+  app.on('second-instance', () => openTable());
+  app.on('will-quit', () => globalShortcut.unregisterAll());
+
+  let quitting = false;
+  app.on('before-quit', () => {
+    quitting = true;
+  });
+  overlay.window.on('close', (event) => {
+    if (quitting) return;
+    // Alt+F4 on the overlay means "close this", not "stop checking prices".
+    event.preventDefault();
+    backToGame();
+  });
+
+  // ---- Go -----------------------------------------------------------------------------------
+
+  log(`started, version ${app.getVersion()}`);
+  game.track(settings.get('gameWindowTitle'));
+  prices.start();
+  // One refresh an hour while playing, so prices are already current when the hotkey is pressed.
+  setInterval(() => game.isFound && prices.refreshIfStale(), MINUTE);
+  // Showing the table at launch proves the app is running and is where the hotkey is explained.
+  overlay.ready.then(() => openTable());
+}
+
+const isSameItem = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+function userAgent(contact) {
+  // Header values must be plain ASCII.
+  const suffix = contact.replace(/[^\x20-\x7e]/g, '').trim();
+  return `poe2-price-overlay/${app.getVersion()} (${suffix || 'personal desktop app'})`;
+}
+
+/**
+ * A packaged app has no console, so this file is the only trace of what went wrong in game.
+ * It starts over on every launch and never contains clipboard text.
+ */
+function createLog(file) {
+  writeFileSync(file, '');
+  const log = (message) => appendFileSync(file, `${new Date().toISOString()} ${message}\n`);
+  log.file = file;
+  process.on('uncaughtException', (error) => log(error.stack));
+  process.on('unhandledRejection', (error) => log(error?.stack ?? error));
+  return log;
+}

@@ -1,0 +1,42 @@
+// Pieces that both the table and the hover card are made of.
+
+import { HOUR, STEP_HOURS, formatChange, formatPrice } from '../shared/pricing.js';
+import { h, icon } from './dom.js';
+import { sparkline } from './sparkline.js';
+
+const PERIOD = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric' });
+
+/** "258.5 (orb)" */
+export function priceTag(basePrice, unit) {
+  return h(
+    'span',
+    { class: 'price-tag' },
+    h('b', {}, formatPrice(basePrice / unit.inBase)),
+    basePrice > 0 && icon(unit.icon, unit.short, 'orb'),
+    basePrice > 0 && h('span', { class: 'sr-only' }, unit.name),
+  );
+}
+
+/** Sparkline plus "+12.3%". */
+export function trend({ points, change, unit }) {
+  const label = formatChange(change);
+  const direction = change == null || label === '0%' ? 'flat' : change > 0 ? 'up' : 'down';
+  const describe = ({ from, price }) => `${PERIOD.formatRange(from, from + STEP_HOURS * HOUR)}: ${formatPrice(price)} ${unit.short}`;
+  return h('span', { class: `trend ${direction}` }, sparkline(points, describe), h('span', { class: 'change' }, label));
+}
+
+/** "2:00 PM", with the date unless it is today. */
+export function timeOf(timestamp) {
+  const time = new Date(timestamp);
+  const isToday = time.toDateString() === new Date().toDateString();
+  const day = isToday ? {} : { month: 'short', day: 'numeric' };
+  return time.toLocaleString(undefined, { hour: 'numeric', minute: '2-digit', ...day });
+}
+
+/** Hours since the newest trades in the dataset. */
+export function dataAge({ tradesUntil }) {
+  return Math.floor((Date.now() - tradesUntil) / HOUR);
+}
+
+/** Prices that are hours old are normal for the exchange feed; this many means something is stuck. */
+export const OLD_DATA_HOURS = 3;

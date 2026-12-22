@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { Settings } from '../src/main/settings.js';
+
+function tempFile(t, content) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'settings-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const file = path.join(dir, 'settings.json');
+  if (content !== undefined) writeFileSync(file, content);
+  return file;
+}
+
+test('starts with defaults and remembers changes', (t) => {
+  const file = tempFile(t);
+  const settings = new Settings(file);
+  assert.equal(settings.get('hotkey'), 'Ctrl+G');
+  settings.set('hotkey', 'F7');
+  settings.set('league', 'Standard');
+  const reopened = new Settings(file);
+  assert.equal(reopened.get('hotkey'), 'F7');
+  assert.equal(reopened.get('league'), 'Standard');
+  assert.throws(() => settings.set('hotkey', 'Ctrl+C'), /Invalid/);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).hotkey, 'F7');
+});
+
+test('one bad value does not reset the rest', (t) => {
+  const settings = new Settings(tempFile(t, '{"hotkey":"Ctrl+C","reference":"chaos","league":7}'));
+  assert.equal(settings.get('hotkey'), 'Ctrl+G');
+  assert.equal(settings.get('league'), null);
+  assert.equal(settings.get('reference'), 'chaos');
+});
+
+test('an unreadable file falls back to defaults', (t) => {
+  for (const content of ['{oops', 'null', '']) assert.equal(new Settings(tempFile(t, content)).get('hotkey'), 'Ctrl+G');
+});
