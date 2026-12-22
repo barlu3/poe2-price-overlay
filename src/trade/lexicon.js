@@ -28,11 +28,11 @@ export const plain = (text) =>
 export class Lexicon {
   #uniques = new Map(); // name -> [{ name, type }], as many uniques exist on several bases
   #types = new Map(); // name -> { type, isGem }
-  #stats = new Map(); // text with # for numbers -> [{ literals, stats: [{ id, kind }] }]
+  #stats = new Map(); // text with # for numbers -> [{ text, literals, stats: [{ id, kind }], values, factor }]
   #totals = new Map();
 
   /** @param names  the content of assets/names.json */
-  constructor({ types, gems, uniques, stats }) {
+  constructor({ types, gems, uniques, stats, wordings }) {
     for (const type of types) this.#types.set(plain(type), { type, isGem: false });
     for (const type of gems) this.#types.set(plain(type), { type, isGem: true });
     for (const [name, bases] of Object.entries(uniques)) this.#uniques.set(plain(name), bases.map((type) => ({ name, type })));
@@ -45,6 +45,13 @@ export class Lexicon {
       else forms.push({ text, literals: numbers, stats: found });
       const total = found.find(({ kind }) => kind === 'pseudo');
       if (total) this.#totals.set(text.replace('+#', '#'), total.id);
+    }
+    // Other ways the game says the same: { of: text, values: if they aren't those in the line, factor }
+    for (const [wording, { of, ...rest }] of Object.entries(wordings)) {
+      const { key, numbers } = template(wording);
+      const { text, stats: ids } = this.#stats.get(template(of).key).find((form) => form.text === of);
+      const forms = this.#stats.get(key) ?? this.#stats.set(key, []).get(key);
+      forms.push({ text, literals: numbers, stats: ids, ...rest });
     }
   }
 
@@ -117,22 +124,24 @@ export class Lexicon {
    */
   findStat(line) {
     const { key, numbers } = template(line);
-    const direct = this.#lookUp(key, numbers);
-    if (direct) return direct;
-    // The list only has the "increased" form. "10% reduced" is -10% there.
+    let best = this.#lookUp(key, numbers);
+    // The list mostly has the "increased" form only. "10% reduced" is -10% there. The two words are
+    // so alike that one can pass for a misreading of the other, so the closest entry counts.
     for (const [shown, listed] of [['reduced', 'increased'], ['less', 'more'], ['increased', 'reduced'], ['more', 'less']]) {
-      if (!key.includes(` ${shown} `)) continue;
+      if (best?.errors === 0 || !key.includes(` ${shown} `)) continue;
       const opposite = this.#lookUp(key.replace(` ${shown} `, ` ${listed} `), numbers);
-      if (opposite) return { ...opposite, values: opposite.values.map((value) => -value) };
+      if (opposite && (!best || opposite.errors < best.errors)) best = { ...opposite, values: opposite.values.map((value) => -value) };
     }
-    return null;
+    if (!best) return null;
+    const { errors, ...stat } = best;
+    return { ...stat, isExact: errors === 0 };
   }
 
   #lookUp(key, numbers) {
     const found = closest(this.#stats, key, (forms) => pickForm(forms, numbers));
     if (!found) return null;
-    const { text, literals, stats } = pickForm(found.value, numbers);
-    return { text, stats, isExact: found.errors === 0, values: numbers.filter((_, i) => literals[i] === null) };
+    const { text, literals, stats, factor = 1, values = numbers.filter((_, i) => literals[i] === null).map((number) => number * factor) } = pickForm(found.value, numbers);
+    return { text, stats, errors: found.errors, values: [...values] };
   }
 }
 

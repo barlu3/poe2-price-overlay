@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readItem } from '../src/trade/item.js';
+import { readItem, readOffered } from '../src/trade/item.js';
 import { Lexicon, distance, template } from '../src/trade/lexicon.js';
 import * as items from './items.js';
 
@@ -61,6 +61,19 @@ test('reads currency, gems, waystones, plain and magic items', () => {
 
   const magic = read(items.magicBelt);
   assert.deepEqual([magic.rarity, magic.type], ['magic', 'Heavy Belt']);
+});
+
+test('keeps the modifiers it doesn’t know, but not instructions or specks', () => {
+  const like = (colour, text) => ({ ...items.rareRing.at(-1), colour, text });
+  const item = read([
+    ...items.rareRing,
+    like('magic', '20% increased gizmo speed of the next league'),
+    like('magic', 'y'),
+    like('neutral', 'right click to do something with this ring'),
+    like('pale', '20% increased gizmo speed from a rune'), // could be put on any other ring as well
+  ]);
+  assert.deepEqual(item.unread, ['20% increased gizmo speed of the next league']);
+  assert.equal(item.mods.length, read(items.rareRing).mods.length);
 });
 
 test('something with an unknown name is no item', () => {
@@ -125,8 +138,35 @@ test('never guesses numbers', () => {
   assert.deepEqual(template('+1o(8-l2)% to X').numbers, [10]);
 });
 
-test('turns "reduced" into a negative "increased"', () => {
-  assert.deepEqual(lexicon.findStat('10% reduced light radius').values, [-10]);
+test('turns "reduced" into a negative "increased", unless that is how the site lists it', () => {
+  const signed = (line) => {
+    const { text, values, isExact } = lexicon.findStat(line);
+    return [text, ...values, isExact];
+  };
+  assert.deepEqual(signed('10% reduced light radius'), ['#% increased Light Radius', -10, true]);
+  assert.deepEqual(signed('10% increased light radius'), ['#% increased Light Radius', 10, true]);
+  assert.deepEqual(signed('20% reduced flask charges used'), ['#% reduced Flask Charges used', 20, true]);
+  // Two letters apart, in a long line. That must not pass for a misreading.
+  assert.deepEqual(signed('25% reduced attribute requirements'), ['#% increased Attribute Requirements', -25, true]);
+});
+
+test('knows the other ways the game puts a modifier', () => {
+  assert.deepEqual([1, 2].map((count) => lexicon.findStat(`+${count} charm slot${count > 1 ? 's' : ''}`)?.text), ['# Charm Slot', '# Charm Slot']);
+  const arrow = lexicon.findStat('bow attacks fire an additional arrow');
+  assert.equal(arrow.text, lexicon.findStat('bow attacks fire 2 additional arrows').text);
+  assert.deepEqual(arrow.values, [1], 'a word can stand for the number');
+});
+
+test('reads an offer from the trade site as an item', () => {
+  const offer = {
+    isCorrupted: true,
+    properties: ['Quality: +20%', 'Evasion Rating: 1,254', 'Movement Speed Penalty: -3%'],
+    mods: [{ text: '+80 to maximum Life', source: 'explicit' }, { text: '+12% to Cold Resistance', source: 'added' }, { text: 'Something entirely new', source: 'explicit' }],
+  };
+  const item = readOffered(offer, read(items.rareBoots), lexicon);
+  assert.deepEqual([item.rarity, item.category, item.corrupted], ['rare', 'armour.boots', true]);
+  assert.deepEqual(item.properties, { quality: 20, evasion: 1254 });
+  assert.deepEqual(item.mods.map(({ text, values, source }) => [text, ...values, source]), [['# to maximum Life', 80, 'explicit'], ['#% to Cold Resistance', 12, 'added']]);
 });
 
 test('counts the differences between two texts', () => {

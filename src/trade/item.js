@@ -53,6 +53,7 @@ const PROPERTIES = {
   armour: 'armour',
   'evasion rating': 'evasion',
   'energy shield': 'energyShield',
+  'runic ward': 'runicWard',
   'block chance': 'block',
   spirit: 'spirit',
   'physical damage': 'physicalDamage',
@@ -69,6 +70,9 @@ const PROPERTIES = {
   'waystone tier': 'tier',
 };
 
+// Ornaments and the like are sometimes read as text of up to this many letters.
+const SPECKS = 7;
+
 const FLAGS = { corrupted: 'corrupted', 'twice corrupted': 'corrupted', mirrored: 'mirrored', unidentified: 'unidentified', sanctified: 'sanctified' };
 
 /**
@@ -78,7 +82,8 @@ const FLAGS = { corrupted: 'corrupted', 'twice corrupted': 'corrupted', mirrored
  *   { rarity, name, type, category, properties: { quality: 20, ... }, corrupted, unidentified, ...,
  *     mods: [{ text, stats, values, source }], unread: [text] }
  *   The source of a modifier is "implicit" (comes with the kind of item), "added" (a rune or
- *   enchantment) or "explicit" (all others)
+ *   enchantment) or "explicit" (all others). "unread" has the modifiers that the list doesn't know,
+ *   apart from added ones
  */
 export function readItem(lines, lexicon) {
   const title = lines.filter((line) => line.inFrame);
@@ -89,6 +94,22 @@ export function readItem(lines, lexicon) {
   const item = { rarity, name: null, type: null, category: null, properties: {}, mods: [], unread: [] };
   readBody(item, body, lexicon);
   return readTitle(item, title.map((line) => line.text), lexicon) ? item : null;
+}
+
+/**
+ * An offer on the trade site as an item, to compare it with the one in front of the player.
+ * @param offer  from TradeSite.offers()
+ * @param like   the player's item, which is of the same kind
+ */
+export function readOffered({ properties, mods, isCorrupted }, { rarity, category }, lexicon) {
+  const item = { rarity, category, properties: {}, mods: [], corrupted: isCorrupted };
+  for (const line of properties) readProperty(item, line);
+  for (const { text, source } of mods) {
+    const mod = lexicon.findStat(text);
+    // The site makes no spelling mistakes. What isn't exactly in the list isn't in it.
+    if (mod?.isExact) item.mods.push({ ...mod, source });
+  }
+  return item;
 }
 
 function readTitle(item, [first, second], lexicon) {
@@ -134,7 +155,7 @@ function readBody(item, lines, lexicon) {
       if (found) {
         used = found.used;
         item.mods.push({ ...found.mod, section, source: colour === 'pale' ? 'added' : 'explicit' });
-      } else item.unread.push(text);
+      } else if (!['neutral', 'pale'].includes(colour) && text.match(/[a-z]/g)?.length > SPECKS) item.unread.push(text); // white text is instructions
     }
     i += used;
   }

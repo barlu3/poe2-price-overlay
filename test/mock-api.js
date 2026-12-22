@@ -29,20 +29,27 @@ const CATALOGUE = {
     ['Omen of Sinistral Erasure', 'omen-of-sinistral-erasure', 96, 7, 0.05],
   ]],
   uncutgems: ['Uncut Gems', [
-    ['Uncut Skill Gem (Level 19)', 'uncut-skill-gem-19', 31, 880, 0.02],
+    ['Uncut Skill Gem (Level 19)', 'uncut-skill-gem-19', 31, 880, 0.02, { markets: [['exalted', 2, 100], ['divine', 0, 0]] }],
     ['Uncut Spirit Gem (Level 19)', 'uncut-spirit-gem-19', 55, 410, -0.02],
+    // The averages and volumes of a real one: cheaper for Exalted Orbs than the average of all three
+    ['Uncut Spirit Gem (Level 8)', 'uncut-spirit-gem-8', 171, 122, 0.01, { markets: [['exalted', 38, 5434], ['chaos', 56, 1165], ['divine', 26, 26]] }],
   ]],
 };
 
 // [name, base, price in exalted, offers, change over the price history]
 const UNIQUES = {
   accessory: [
-    ['Headhunter', 'Heavy Belt', 70_000, 255, 0.25],
+    ['Headhunter', 'Heavy Belt', 70_000, 255, 0.25, { mods: ['+(40-60) to maximum Life', '+(20-40) to Strength'] }],
     ['Mageblood', 'Utility Belt', 98_000, 2883, 0.1],
     ["Someone's New Ring", 'Ring', 12, 4, 0], // one the app's own list of names doesn't have
   ],
   armour: [
-    ["Atziri's Disdain", 'Gold Circlet', 1.5, 8972, -0.4, { lastTradedStepsAgo: 1 }],
+    ["Atziri's Disdain", 'Gold Circlet', 1.5, 8972, -0.4, { lastTradedStepsAgo: 1, mods: [
+      '+(50-90) to maximum Mana',
+      '(10-20)% increased Rarity of Items found',
+      '(10-10)% of Damage taken bypasses Energy Shield', // the way it writes a value that is always the same
+      'Gain (25-35)% of maximum Life as Extra maximum Energy Shield',
+    ] }],
     ['Crown of the Pale King', 'Gold Circlet', 420, 41, 0.3],
   ],
 };
@@ -63,7 +70,7 @@ const iconFor = (name) => icon(name.replace(/^(Omen of|Orb of|Uncut) /, '')[0], 
 export function startMockApi({ port = 0, now = Date.now } = {}) {
   const requests = [];
   // Tests flip these to rehearse failures.
-  const control = { failCategory: null, failUniques: false, status: null, scale: 1, epochOffset: 0 };
+  const control = { failCategory: null, failUniques: false, failPairs: false, status: null, scale: 1, epochOffset: 0 };
 
   const item = ([name, apiId, price, traded, change, extra = {}], category, index, steps, stepHours) => {
     const step = stepHours * HOUR;
@@ -90,13 +97,25 @@ export function startMockApi({ port = 0, now = Date.now } = {}) {
       CurrentQuantity: traded,
     };
   };
-  const unique = ([name, base, price, offers, change, extra], category, index, steps, stepHours) => {
+  const unique = ([name, base, price, offers, change, extra = {}], category, index, steps, stepHours) => {
     const { PriceLogs, CurrentPrice, CurrentQuantity, IconUrl } = item([name, null, price, offers, change, extra], category, index, steps, stepHours);
-    return { UniqueItemId: index, ItemId: 5000 + index, IconUrl, Text: `${name} ${base}`, Name: name, CategoryApiId: category, ItemMetadata: {}, Type: base, IsChanceable: false, PriceLogs, CurrentPrice, CurrentQuantity };
+    return { UniqueItemId: index, ItemId: 5000 + index, IconUrl, Text: `${name} ${base}`, Name: name, CategoryApiId: category, ItemMetadata: { name, base_type: base, implicit_mods: [], explicit_mods: extra.mods ?? [] }, Type: base, IsChanceable: false, PriceLogs, CurrentPrice, CurrentQuantity };
   };
   const reference = (name) => {
     const [text, apiId, price] = CATALOGUE.currency[1].find((entry) => entry[0] === name);
     return { ApiId: apiId, BaseItemTypeId: `Metadata/Items/${apiId}`, Text: text, IconUrl: iconFor(text), RelativePrice: apiId === 'exalted' ? 1 : price };
+  };
+
+  // What the item was sold for in each currency. Those markets disagree in the real one too.
+  const pairs = () => {
+    const [exalted, chaos, divine] = ['exalted', 'chaos', 'divine'].map((id) => CATALOGUE.currency[1].find((entry) => entry[1] === id));
+    const side = ([Text, ApiId], ItemId) => ({ ItemId, ApiId, BaseItemTypeId: `Metadata/Items/${ApiId}`, Text });
+    const all = Object.entries(CATALOGUE).flatMap(([category, [, entries]], c) => entries.map((entry, i) => ({ entry, category, id: c * 100 + i + 1 })));
+    const idOf = (wanted) => all.find(({ entry }) => entry === wanted).id;
+    return all.flatMap(({ entry, id }) => (entry[5]?.markets ?? []).map(([key, traded, paid]) => {
+      const currency = { exalted, chaos, divine }[key];
+      return { Volume: 1, CurrencyOne: side(entry, id), CurrencyOneData: { VolumeTraded: traded }, CurrencyTwo: side(currency, idOf(currency)), CurrencyTwoData: { VolumeTraded: paid } };
+    }));
   };
 
   function route(url) {
@@ -124,6 +143,7 @@ export function startMockApi({ port = 0, now = Date.now } = {}) {
       if (empty) return { status: 404, body: 'No data for given league.' };
       return { Epoch: (Math.floor(now() / HOUR) - 1 + control.epochOffset) * 3600, Volume: 1, MarketCap: 1, BaseCurrencyApiId: 'exalted' };
     }
+    if (rest === 'SnapshotPairs') return control.failPairs ? { status: 503, body: 'down' } : pairs();
     if (rest === 'Currencies/ByCategory' || rest === 'Uniques/ByCategory') {
       const number = (key, fallback) => Number(url.searchParams.get(key) ?? fallback);
       const [page, perPage] = [number('page', 1), number('perPage', 25)];

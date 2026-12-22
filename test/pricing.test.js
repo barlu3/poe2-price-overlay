@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { HOUR, explainMissing, findItem, formatChange, formatPrice, formatRate, historyIn, percentChange, pickUnit, priceWarning, searchItems } from '../src/shared/pricing.js';
+import { HOUR, explainMissing, findItem, formatChange, formatPrice, formatRate, historyIn, percentChange, marketsOf, pickUnit, priceIn, priceWarning, quote, searchItems } from '../src/shared/pricing.js';
 
 const exalted = { id: 'exalted', short: 'ex', inBase: 1, isBase: true };
 const chaos = { id: 'chaos', short: 'chaos', inBase: 8, isBase: false };
@@ -19,6 +19,18 @@ test('large prices switch to Divines, small ones keep the chosen currency', () =
   assert.equal(pickUnit(1500, refs, 'chaos'), divine);
   assert.equal(pickUnit(3, refs, 'divine'), divine);
   assert.equal(pickUnit(3, refs, 'no-longer-exists'), exalted, 'falls back to the base currency');
+});
+
+test('a price comes from the market of its own currency', () => {
+  // What the exchange really recorded in one hour for an Uncut Spirit Gem (Level 8)
+  const gem = { price: 236.6, traded: 120, history: [], markets: { exalted: { traded: 38, price: 198.5 }, chaos: { traded: 56, price: 20.7 }, divine: { traded: 2, price: 1 } } };
+  const dataset = { refs, items: [], tradesUntil: noon };
+  assert.equal(quote(gem, dataset, 'exalted').price, 198.5, 'not the average');
+  assert.equal(quote(gem, dataset, 'chaos').price, 20.7 * chaos.inBase);
+  assert.deepEqual(priceIn(gem, divine), { amount: 236.6 / 300, isConverted: true }, 'two odd trades are no market');
+  assert.deepEqual(marketsOf(gem, refs).map(({ ref, traded }) => [ref.id, traded]), [['chaos', 56], ['exalted', 38], ['divine', 2]]);
+  assert.equal(quote({ price: 5, traded: 50, history: [] }, dataset, 'exalted').price, 5, 'no trades last hour');
+  assert.equal(quote({ price: null, traded: 0, history: [], markets: {} }, dataset, 'exalted').price, null);
 });
 
 test('prices never round down to zero', () => {

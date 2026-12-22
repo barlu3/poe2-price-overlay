@@ -2,8 +2,8 @@
 
 Hover an item in Path of Exile 2 and press a key to see what it is worth:
 
-- **Ctrl+D** reads the item off the screen and shows what it sells for, right beside its description.
-  Press it again to see the offers for it on the
+- **Ctrl+D** reads the item off the screen, with its modifiers and how high they rolled, and shows
+  what it is worth right beside its description. Press it again to see the offers for it on the
   [official trade site](https://www.pathofexile.com/trade2), with the search already filled in.
 - **Ctrl+G** shows what currency costs on the Currency Exchange, with a searchable table of
   everything sold there.
@@ -44,11 +44,12 @@ tools that build the installer, not in the app.
 | In game | What happens |
 | --- | --- |
 | **Ctrl+D** over an item | Its value, beside its description. Moving the cursor away closes it |
-| **Ctrl+D** again | Your browser opens the trade site with the offers for this item, cheapest first |
+| **Ctrl+D** again | The panel stays open and takes clicks: choose the modifiers, change their rolls, search |
+| **Ctrl+D** once more | Your browser opens the trade site with that search, cheapest first |
 | **Ctrl+G** over an item | Small price card next to the cursor. Clicks still go to the game |
 | **Ctrl+G** again | Full table with that item and its stack size filled in |
 | **Ctrl+G** over nothing | Full table, ready to search |
-| **Ctrl+G**, **Esc**, or a click beside the table | Back to the game |
+| **Esc** or a click beside the panel or table | Back to the game. **Ctrl+G** also closes the table |
 
 In the table, just type to search every category. Up/Down picks an item, Enter jumps to the
 quantity box, and the bottom bar shows what that many are worth in each currency.
@@ -71,27 +72,69 @@ You can keep Ctrl held and tap D or G over several items in a row.
 
 | Item | What the panel shows |
 | --- | --- |
-| Unique | What the cheapest one costs now, and what it cost on each day of the last week |
-| Unidentified unique | Every unique it can be, with its price |
 | Currency and everything else on the Currency Exchange | Its price there |
-| Rare and magic items, plain bases, gems, waystones | No price, because no list has one. Press **Ctrl+D** again for the offers |
+| Unique | What the cheapest one costs, how well this one rolled, and what the cheapest cost on each day of the last week |
+| Unidentified unique | Every unique it can be, with its price |
+| Rare and magic items | Which of its modifiers the price depends on |
+| Gems, plain bases, waystones | No price, because no list has one. Press **Ctrl+D** twice more for the offers |
 
 **The price of a unique is that of the single cheapest one, whatever its rolls.** Read it as "at
 least": one with high rolls can be worth many times as much. poe2scout looks about once a day, counts
 only offers that can be bought at once, and leaves out corrupted items unless they are jewels.
 
-No two rare items are alike. For those, the trade site is asked for items of the same kind that are
-nearly as good (at least 80 %) in most of the things people pay for, such as life, resistances or
-damage. The panel lists them, and you can change all of it on the site. Take those offers as a rough
-guide, because a rare item can be worth much more than the sum of its parts.
+### Changing the search
 
-If the trade site calls a search too complex, sign in there. It allows bigger searches then.
+After the second **Ctrl+D** every modifier of the item has a line with a tick, a least and a most.
 
-### Live offers in the panel (off by default)
+- **Ticked** modifiers are asked for. At first those are the ones the app thinks the price depends on,
+  a little below your rolls. Example: with +158 mana, *Close* asks for at least 126 (80%), so rings
+  that are slightly worse count as well. Asking for exactly your rolls mostly finds nothing.
+- **Loose, Close, Near, Same** set all numbers at once. You can also type them, and leave one empty.
+- "Adds 1 to 53 damage" counts as its average, 27. That is how the trade site does it.
+- The buttons below switch between any base and only this one, corrupted or not, and how long ago an
+  offer was listed.
+- **Open trade site** shows the result in your browser. **Search** shows it in the panel, but only with
+  [live offers](#estimates-from-live-offers-off-by-default) switched on.
 
-The settings, at the top right of the price table, have a switch called **Live offers in the item
-panel**. With it on, the app searches the trade site by itself. The panel then shows the newest
-offers for any item, and as its value the middle one of the five cheapest.
+The offers in the panel have their price, how good they are compared to yours, item level, age and
+seller. Point at one to see its whole item, with your own roll beside each modifier: green is better
+than yours, red is worse.
+
+If the trade site in your browser calls a search too complex, sign in there. It allows bigger
+searches then.
+
+### Estimates from live offers (off by default)
+
+A roll has no price of its own. What it adds shows only in what others ask for items with similar
+rolls, and the trade site is the only place that has those. With **Estimates from live offers**
+switched on in the settings, at the top right of the price table, the app looks there by itself. The
+panel then also shows a value for rare and magic items, for the rolls of a unique, and for everything
+else without a price, and the newest offers.
+
+This is how it gets from the rolls to a value:
+
+1. It sorts the modifiers by how much they matter for the price. That depends on what they are and
+   how high they rolled. Life, resistances, damage and defences are added up first, as buyers do.
+2. It searches for items of the same kind that have the important ones at least 80% as high. Of
+   several resistances, only the highest has to match. If there are more than 30 such items, it asks
+   for higher rolls and more of the modifiers. If there are fewer than 3, it asks for less.
+3. It compares the 20 cheapest of them with the item, modifier by modifier, and keeps those that are
+   at most 10% worse overall.
+4. The value is the middle one of the three cheapest that are left. If fewer than eight items came up
+   at all, it is the cheapest one. Of so few, most are only still there because they cost too much.
+
+With uniques it works the same way, by where each roll is between the worst and the best.
+
+| The panel says | When | How far off, in tests |
+| --- | --- | --- |
+| Good estimate | Uniques whose rolls the app knows | Half of them less than 1.4 times too high or low |
+| Rough estimate | Rare and magic items | Half of them less than 1.8 times, one in ten more than 3.5 times |
+| Very rough estimate | Fewer than three offers are as good, or they are only loosely similar | Half of them less than 2.6 times |
+| over 5 div | None of the offers is as good, so it is worth more than that | |
+
+**The tests used made-up markets**, in which the true value of every item is known. The real one may
+behave differently, so take the value of a rare item as a starting point. The app doesn't know which
+modifiers go well together, and it leaves out runes, since those could be put on any other item.
 
 It is off because GGG's [rules for tools](https://www.pathofexile.com/developer/docs) don't allow it:
 
@@ -108,28 +151,39 @@ same way, but that is no permission. One player who used it
 GGG. **Turn it on only if you accept that risk for your account.**
 
 The site also allows only so many searches in a few minutes, probably counted together with those in
-your browser. A look-up takes one to four of them. The app keeps count, leaves out the less important
-ones when they run low, and says so if you have to wait. Looking at the same item again within five
-minutes costs nothing.
+your browser. A look-up takes one to four of them, which is enough for about seven items in five
+minutes. The app keeps count, leaves out the less important searches when they run low, and says so if
+you have to wait. Looking at the same item again within five minutes costs nothing.
+
+When the site is busy, it may call a search too complex. The app then asks for fewer modifiers until
+you close it, and calls the result a very rough estimate.
 
 ### Currency (Ctrl+G)
 
-A price is the **average of the trades completed during one past hour**, weighted by volume. It is
-not the best offer available right now.
+The exchange has a separate market for each currency an item is sold for, and they disagree. In one
+hour, an Uncut Spirit Gem (Level 8) went for 199 Exalted Orbs, 20.7 Chaos Orbs (worth 233 Exalted) or
+0.96 Divine Orbs (worth 300). So a price in Exalted Orbs is what people paid in Exalted Orbs, and the
+card lists the other markets below it. poe2scout's own site shows one average over all of them.
 
+A price is the **average of the trades completed during one past hour**, weighted by volume. It is
+not the best offer available right now. For items with fewer than 100 trades an hour, the next hour's
+average is typically some 10% higher or lower, and single offers differ more.
+
+- Without at least three trades in a currency, its price is converted from that overall average.
 - The newest trades in it are between 10 minutes and an hour and a quarter old. The table shows up
   to what time they go.
 - The exchange's gold fee is not included.
 - An orange **!** marks a price that is old or based on very few trades. Check those in game before
   buying or selling a lot.
-- The trend covers the last two days, like on poe2scout, and is measured in the currency shown. An
-  item can hold steady in Exalted Orbs and still fall in Divines because the Divine got more
+- The trend covers the last two days, like on poe2scout. It follows the average over all currencies,
+  because there is no history of the single markets, and is measured in the currency shown. An item
+  can hold steady in Exalted Orbs and still fall in Divines because the Divine got more
   expensive. The site always measures in Exalted Orbs, so for items priced in Divines its
   percentage differs from this one.
 
 ## Settings
 
-The hotkeys, league, currency and live offers are set in the app. Everything is stored in
+The hotkeys, league, currency and estimates are set in the app. Everything is stored in
 `%APPDATA%\PoE2 Price Overlay\settings.json`, which has two more options. Quit the app before
 editing it.
 
@@ -144,7 +198,7 @@ editing it.
 
 **Ctrl+D** takes one picture of the game's window and reads the item's description in it, like a
 person would. That happens on your PC, and the picture is never saved or sent anywhere. The trade site
-gets the item's name or properties as a search, but only if you open it or switched live offers on.
+gets the item's name or properties as a search, but only if you open it or switched the estimates on.
 
 There is one picture per key press and none without. GGG's
 [rules for tools](https://www.pathofexile.com/developer/docs) demand that: "Reading from the screen
@@ -177,14 +231,15 @@ without the real ones.
 src/main/      Electron main process
   main.js            decides what a hotkey press means, and connects the rest
   game-window.js     finds the game window, follows its focus and takes the picture
-  item-check.js      Ctrl+D: from the picture to the panel, and on to the browser
+  item-check.js      Ctrl+D: from the picture to the panel, its search, and on to the browser
   tooltip-reader.js  runs the reader in a thread of its own
   item-grabber.js    Ctrl+G: gets the hovered item through the clipboard
   prices.js          downloads prices whenever poe2scout has new ones, and caches them
   overlay.js         the transparent window: hidden, card, panel or table
   settings.js
 src/reader/    from a picture of the game to the lines of an item's description
-src/trade/     from those lines to an item, its value and a search on the trade site
+src/trade/     from those lines to an item, what its price depends on, searches for similar ones on
+               the trade site, and its value
 src/renderer/  the page inside the overlay's window
 src/shared/    logic used on both sides
 assets/        among others the letter reader (reader.bin) and all item names (names.json)
@@ -207,7 +262,10 @@ and this keeps the page itself without any network access except for item icons.
 - [poe2scout](https://github.com/poe2scout/poe2scout) for the prices
 - [Exiled Exchange 2](https://github.com/Kvan7/Exiled-Exchange-2), whose key order and timing for
   copying items this app follows, whose lists of names it uses (MIT, see `assets/names-license.txt`),
-  and whose code shows how the trade site is asked
+  whose code shows how the trade site is asked, and whose price check window is the model for
+  changing the search in the panel
+- [poe2-price-check](https://github.com/Manu-Zaser/poe2-price-check) by Manuel Zatschkowitsch, for
+  the list of modifiers that carry the price (MIT, see `src/trade/traits-license.txt`)
 - [electron-overlay-window](https://github.com/SnosMe/electron-overlay-window) and
   [uiohook-napi](https://github.com/SnosMe/uiohook-napi)
 

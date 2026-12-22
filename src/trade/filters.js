@@ -1,0 +1,71 @@
+// The search as the player sees and changes it: one line for everything about the item that can be
+// asked for, ticked or not, with the least and the most an offer may have.
+//
+// Which ones are ticked at first is the app's own idea of what the price hangs on, see traits.js.
+
+import { isRolled, traitOf } from './traits.js';
+
+/** Ways to say how close all of the numbers should be to the item's own at once. */
+const EXACT = 'exact';
+
+/**
+ * @param traits  of the item, from traitsOf() or rollsOf()
+ * @returns the lines, in the order of their importance. Each is a trait with a "group":
+ *   main   what the price may hang on. These come first and in the order of the traits, so that
+ *          "the first three traits" are the first three lines
+ *   other  everything else that is on the item, such as the single resistances behind a total
+ *   item   its level and quality. These have "field" instead of an id: [group, name] of the site
+ */
+export function filtersOf(item, traits) {
+  const { properties, rarity } = item;
+  const names = new Set(traits.map(({ name }) => name));
+  const isGem = rarity === 'gem';
+  // What the reader finds in the description of a gem isn't a modifier.
+  const rest = isGem ? [] : item.mods.filter(({ text }) => !names.has(text)).map(traitOf);
+  const field = (words, value, place, isOn = false) => value > 0 && { words, value, field: place, isOn, limits: { near: value, close: value, wide: value } };
+  return [
+    ...traits.map((trait) => ({ ...trait, group: trait.weight > 0 ? 'main' : 'other' })),
+    ...rest.map((trait) => ({ ...trait, group: 'other' })),
+    ...[
+      field('Gem level', properties.level, ['misc', 'gem_level'], true),
+      field('Quality', properties.quality, ['type', 'quality'], isGem),
+      // The level decides which modifiers a plain base can still get.
+      field('Item level', properties.itemLevel, ['type', 'ilvl'], rarity === 'normal' && properties.itemLevel >= 75),
+    ]
+      .filter((one) => one && (isGem || one.words !== 'Gem level'))
+      .map((one) => ({ ...one, group: 'item' })),
+  ];
+}
+
+/** The same lines as the panel needs them. */
+export function describeFilters(filters) {
+  return filters.map(({ words, inWords, value, group, isWorse = false, place = null, limits, name }) => ({
+    words: words ?? inWords(value),
+    group,
+    place,
+    isWorse,
+    limits: value === null ? null : { ...limits, [EXACT]: Math.round(value * 100) / 100 },
+    // The site files "Adds 10 to 15" under 12.5, which nobody would guess.
+    isAverage: (name?.match(/#/g)?.length ?? 0) > 1,
+  }));
+}
+
+/**
+ * What the player can change, as it is at first:
+ *   { lines: [{ isOn, min, max }], isExactBase, corrupted, listed }
+ * @param count, by  which of the traits to ask for, and how close, as in buildSearch()
+ */
+export function firstEdits(item, filters, { count, by }) {
+  return {
+    lines: filters.map(({ limits, isWorse, isOn, group }, i) => {
+      const limit = limits[by === 'any' ? 'close' : by] ?? null;
+      return { isOn: group === 'item' ? isOn : i < count, min: isWorse ? null : limit, max: isWorse ? limit : null };
+    }),
+    isExactBase: false,
+    corrupted: item.corrupted ? 'yes' : 'no',
+    listed: 'any',
+  };
+}
+
+/** Whether the base can be left open. For all others the search needs it anyway. */
+export const canChooseBase = (item) => isRolled(item) && Boolean(item.type) && !item.category.startsWith('map');

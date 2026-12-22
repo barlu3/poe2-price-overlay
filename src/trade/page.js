@@ -9,22 +9,17 @@ const SORT = { price: 'asc' };
 // https://www.electronjs.org/docs/latest/api/shell#shellopenexternalurl-options
 const LONGEST = 2081;
 
-/** @param query  from buildSearch() */
-export function pageFor(base, league, query) {
-  const start = `${base}/trade2/search/${REALM}/${encodeURIComponent(league)}?q=`;
-  const compared = query.stats.find(({ type }) => type === 'count')?.filters ?? [];
-  // Too much to fit in, which takes an item with a dozen modifiers: the last ones matter least.
-  for (let count = compared.length; ; count--) {
-    const address = start + encode(JSON.stringify({ query: withFewer(query, count), sort: SORT }));
+/**
+ * @param count     how many traits the search compares, the most important ones first
+ * @param queryFor  gives the query for only the first so many of them, see buildSearch()
+ */
+export function pageFor(base, league, count, queryFor) {
+  // Too much to fit in takes an item with a dozen modifiers, and the last ones matter least.
+  for (; ; count--) {
+    const search = encode(JSON.stringify({ query: queryFor(count), sort: SORT }));
+    const address = `${base}/trade2/search/${REALM}/${encodeURIComponent(league)}?q=${search}`;
     if (address.length <= LONGEST || count === 0) return address;
   }
-}
-
-function withFewer(query, count) {
-  const stats = query.stats
-    .map((group) => (group.type === 'count' ? { ...group, value: { min: Math.min(group.value.min, count) }, filters: group.filters.slice(0, count) } : group))
-    .filter(({ type, filters }) => type !== 'count' || filters.length);
-  return { ...query, stats };
 }
 
 /** Colons and commas may stay as they are, and a search is full of them. A quote mark could end the address early. */

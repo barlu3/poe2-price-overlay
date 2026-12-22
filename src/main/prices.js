@@ -4,7 +4,8 @@
 //
 // Prices on the Currency Exchange are volume-weighted averages of trades completed during one past
 // hour, taken from GGG's official feed. They change once an hour, so asking more often than that
-// only adds load to a free community service.
+// only adds load to a free community service. An item's price is the average over all currencies it
+// was sold for. What it cost in each of them comes separately, as the volumes of every traded pair.
 //
 // The price of a unique is something else: the cheapest offer on the trade site at the moment
 // poe2scout looked, which is about once a day. It only counts offers that can be bought at once,
@@ -29,7 +30,7 @@ const UNIQUES_EVERY = 6 * HOUR;
 const PAGE_SIZE = 250; // the API's maximum
 const PARALLEL_REQUESTS = 4;
 const TIMEOUT = 15_000;
-const CACHE_VERSION = 2;
+const CACHE_VERSION = 4;
 // One price per day for the last week. The site's own steps, so its server has the answer ready.
 const DAILY = { dataPoints: 7, frequencyHours: 24 };
 
@@ -41,10 +42,14 @@ const SHORT_NAMES = { exalted: 'ex', divine: 'div', chaos: 'chaos' };
  * A dataset looks like:
  *   { league, refs, categories, items, uniques, tradesUntil, fetchedAt, failed }
  *   refs:    [{ id, name, short, icon, inBase, isBase }]      currencies prices can be shown in
- *   items:   [{ id, key, name, category, icon, price, traded, history }]
+ *   items:   [{ id, key, name, category, icon, price, traded, history, markets }]
  *            price is in base currency; history is averages per step, newest first, null = no trades
+ *            markets: { divine: { traded: 26, price: 0.96 } }   for each ref it was traded for in the
+ *            last hour, with the price in that currency
  *   uniques: { items, rates, fetchedAt }, or null if they couldn't be loaded
- *            items: [{ name, type, price, offers, history }]  like above, but with a step per day
+ *            items: [{ name, type, price, offers, history, rolls }]  like above, but with a step per
+ *            day. rolls are the modifiers that differ from copy to copy, with the range of each:
+ *            "+(100-150) to maximum Energy Shield"
  *            rates: [{ key, history }]                        what the refs were worth on those days
  */
 export class PriceService extends EventEmitter {
@@ -209,11 +214,23 @@ export class PriceService extends EventEmitter {
     });
     if (failed.length && failed.length === lists.length) throw lastError;
 
+    // The site publishes an hour's pairs after its prices, and may hand out a copy that is five
+    // minutes old. So now and then these are from the hour before, which nothing in them tells.
+    const items = lists.flat();
+    try {
+      const markets = toMarkets(await this.#get(`${root}/SnapshotPairs`), refs);
+      for (const item of items) item.markets = markets.get(item.id) ?? {};
+    } catch {
+      // The averages still help, but they don't match what the game shows, so say so and try again.
+      for (const item of items) item.markets = {};
+      failed.push('prices per currency');
+    }
+
     return {
       league,
       refs,
       categories: categories.currencyCategories.map(({ apiId, label, icon }) => ({ id: apiId, label, icon })),
-      items: lists.flat(),
+      items,
       uniques: await this.#loadUniques(root, categories.uniqueCategories ?? [], refs, previous?.uniques),
       // `epoch` is the start of the hour the newest trades fall in.
       tradesUntil: snapshot ? snapshot.epoch * 1000 + HOUR : null,
@@ -304,6 +321,26 @@ function toItem(raw, category) {
   };
 }
 
+/**
+ * What each item cost in each of the reference currencies.
+ * A pair says how much of both sides changed hands: 38 gems for 7,544 Exalted Orbs is 198.5 each.
+ */
+function toMarkets(pairs, refs) {
+  const markets = new Map();
+  const add = (item, itemData, currency, currencyData) => {
+    const ref = refs.find(({ id }) => id === (currency.apiId ?? currency.baseItemTypeId));
+    // Pairs that were only offered but never traded are listed too, with zeros.
+    if (!ref || !(itemData.volumeTraded > 0 && currencyData.volumeTraded > 0)) return;
+    if (!markets.has(item.itemId)) markets.set(item.itemId, {});
+    markets.get(item.itemId)[ref.id] = { traded: itemData.volumeTraded, price: currencyData.volumeTraded / itemData.volumeTraded };
+  };
+  for (const { currencyOne, currencyOneData, currencyTwo, currencyTwoData } of pairs) {
+    add(currencyOne, currencyOneData, currencyTwo, currencyTwoData);
+    add(currencyTwo, currencyTwoData, currencyOne, currencyOneData);
+  }
+  return markets;
+}
+
 function toUnique(raw) {
   return {
     name: raw.name,
@@ -311,8 +348,12 @@ function toUnique(raw) {
     price: raw.currentPrice > 0 ? raw.currentPrice : null,
     offers: raw.currentQuantity ?? 0,
     history: toHistory(raw),
+    rolls: (raw.itemMetadata?.explicit_mods ?? []).filter(isVarying),
   };
 }
+
+/** "(20-30)" is a range, while a fixed value may be written as "(20-20)". */
+const isVarying = (mod) => [...mod.matchAll(/\((-?[\d.]+)-(-?[\d.]+)\)/g)].some(([, from, to]) => from !== to);
 
 const toHistory = ({ priceLogs }) => priceLogs.map((log) => (log?.price > 0 ? { from: Date.parse(log.time), price: log.price } : null));
 

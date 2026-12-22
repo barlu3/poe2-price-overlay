@@ -14,7 +14,7 @@ const programs = path.join(process.env.LOCALAPPDATA, 'Programs'), data = path.jo
 const EXE = 'PoE2 Price Overlay.exe', TITLE = 'PoE2 Price Overlay', PORT = Number(process.env.CHECK_PORT || 9460);
 const VK = { ctrl: 0x11, alt: 0x12, tab: 0x09, esc: 0x1b, enter: 0x0d, arrow: 0x28, f8: 0x77 };
 // Real screenshots with an item's tooltip, from the documentation of Exiled Exchange 2 (MIT), and where the cursor is in them
-const PICTURES = { unique: ['UniqueCheck.png', 1122, 637], currency: ['CurrencyCheck.png', 944, 660], gem: ['GemCheck.png', 1290, 600] };
+const PICTURES = { unique: ['UniqueCheck.png', 1122, 637], currency: ['CurrencyCheck.png', 944, 660], gem: ['GemCheck.png', 1290, 600], ring: ['ring-1080.png', 1032, 705] };
 const FROM = 'https://raw.githubusercontent.com/Kvan7/Exiled-Exchange-2/a025aebee21c7cda8076186806df482bba791204/docs/reference-images/';
 const ONLY = process.env.ONLY; // "new" for the parts about pictures of the game, "old" for all others
 const ITEM = { perfectChaos: [88, 240], divine: [188, 240], unique: [288, 240] };
@@ -223,7 +223,7 @@ await reset(); await move(ITEM.divine); await tap('ctrl+g', 1800); await sleep(3
 
 }
 const K = H / 1080, POINT = Object.fromEntries(Object.entries(PICTURES).map(([name, [, x, y]]) => [name, [Math.round(x * K), Math.round(y * K)]]));
-const TOOLTIP = { unique: [833, 263, 567, 316], currency: [725, 465, 422, 165], gem: [746, 157, 640, 430] }, BLACK = '14 13 12';
+const TOOLTIP = { unique: [833, 263, 567, 316], currency: [725, 465, 422, 165], gem: [746, 157, 640, 430], ring: [750, 350, 565, 325] }, BLACK = '14 13 12';
 const searches = () => trade.requests.filter((r) => r.path.includes('/api/trade2/search/')), pages = () => trade.requests.filter((r) => r.path.startsWith('/trade2/search/')), says = (text, ms = 8000) => soon(async () => { const now = await ui(); return now.mode === 'check' && [text].flat().every((t) => now.check.includes(t)); }, ms);
 /** Is the panel beside the tooltip, close to it but not over it? */
 async function beside(name) {
@@ -232,7 +232,8 @@ async function beside(name) {
   const ok = gap > -8 * K && gap < 70 * K && Math.abs(top - ty) < 20 * K && left >= 0 && top >= 0 && left + w <= W && top + h <= H;
   return { ok, gap: Math.round(gap), panel: [left, top, w, h].map(Math.round), tooltip: [tx, ty, tw].map(Math.round) };
 }
-const SEEN = ["Atziri's Disdain", 'from', 'Cheapest offer each day', 'again opens the trade site', 'poe2scout'], LIVE = ["Atziri's Disdain", '≈', 'Cheapest offers since yesterday', 'ago', 'Instant buyouts'];
+const SEEN = ["Atziri's Disdain", 'from', 'How well it rolled: 53%', '+58 to maximum Mana', '20%', 'No estimate for these rolls', 'Cheapest offer each day', 'again to change the search', 'poe2scout'], LIVE = ["Atziri's Disdain", '≈', 'Good estimate', 'How well it rolled: 53%', 'With any rolls from', 'Cheapest offers since yesterday', 'rolled', 'ago', 'Instant buyouts'];
+const limits = (query) => query?.stats.flatMap((group) => group.filters).map(({ value }) => value.min).join(' '); // what the search asks for
 if (ONLY !== 'old') {
 part('value of an item, from a picture of the game');
 await reset(); await ask('copy my own clipboard'); mark(); await move(POINT.unique); await sleep(300);
@@ -247,37 +248,34 @@ await reset(); await move(POINT.unique); await sleep(300); await tap('ctrl+d', 1
 
 part('its offers, in the browser');
 if (!wine) execFileSync('reg', ['add', 'HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge', '/v', 'HideFirstRunExperience', '/t', 'REG_DWORD', '/d', '1', '/f'], { stdio: 'ignore' }); // or its welcome screen gets in the way
-await page(() => { window.again = []; new MutationObserver(() => { const now = document.querySelector('#check .again')?.innerText; if (now && now !== window.again.at(-1)) window.again.push(now); }).observe(document.querySelector('#check'), { childList: true, subtree: true }); });
+await page(() => { window.again = []; new MutationObserver(() => { const now = [...document.querySelectorAll('#check .note')].map((e) => e.innerText).find((t) => t.startsWith('Opening')); if (now && now !== window.again.at(-1)) window.again.push(now); }).observe(document.querySelector('#check'), { childList: true, subtree: true }); });
 const closeBrowser = async () => { for (const name of ['msedge', 'chrome', 'firefox']) try { execFileSync('taskkill', ['/f', '/t', '/im', `${name}.exe`], { stdio: 'ignore' }); } catch {} await sleep(1200); };
 // Alt+Tab is how a player leaves the browser, and it keeps running then. Under Wine there is only a program that asks for the page.
 const backToGame = async () => { if (!wine && !gameHasFocus()) { await tap('alt+tab'); await sleep(900); } if (!wine && !gameHasFocus()) { say('     Alt+Tab did not get back to the game'); await closeBrowser(); } for (let n = 0; n < 4 && !gameHasFocus(); n++) { await clickAt(BESIDE); await sleep(700); } };
 /** Presses the key twice over the unique, the second time for that long and with the cursor moved that far. */
 async function openOffers(hold, [dx, dy] = [0, 0], pause = 1200) {
   await reset(); await move(POINT.unique); await sleep(300); await page(() => { window.again = []; }); const before = pages().length; mark(); await tap('ctrl+d', 45); if (pause > 1000) await says(SEEN); await sleep(pause);
-  if (dx) await move([POINT.unique[0] + dx, POINT.unique[1] + dy]); const start = Date.now(); await tap('ctrl+d', hold);
+  if (dx) await move([POINT.unique[0] + dx, POINT.unique[1] + dy]); await tap('ctrl+d', hold); const isEditing = await soon(async () => (await ui()).mode === 'edit' && !gameHasFocus(), 8000); await sleep(500); const start = Date.now(); await tap('ctrl+d', hold);
   const isAsked = await soon(() => pages().length === before + 1, 30_000), askedIn = Date.now() - start, isInFront = !wine && await soon(async () => /Mock trade site/.test(await ask('front')), 8000), inFrontIn = Date.now() - start;
-  const result = { isAsked, isInFront, isClosed: await mode('hidden', wine ? 1 : 2500), front: await ask('front'), again: await page(() => window.again.join(' | ')), game: received().filter((l) => !l.startsWith('client')).join(', ') };
+  const result = { isEditing, isAsked, isInFront, isClosed: await mode('hidden', wine ? 1 : 2500), front: await ask('front'), again: await page(() => window.again.join(' | ')), game: received().filter((l) => !l.startsWith('client')).join(', ') };
   say(`     asked after ${askedIn} ms, ${isInFront ? `in front after ${inFrontIn} ms` : `not in front but ${result.front || 'something without a title'}`}`); return result;
 }
-const isDone = (r) => r.isAsked && r.again.endsWith('Opening the trade site…') && (wine ? !r.isClosed : r.isInFront && r.isClosed), noKeys = (r) => !/down (?!11\b)/.test(r.game);
+const isDone = (r) => r.isEditing && r.isAsked && r.again.endsWith('Opening the trade site…') && (wine ? !r.isClosed : r.isInFront && r.isClosed), noKeys = (r) => !/down (?!11\b)/.test(r.game);
 let r = await openOffers(80); const asksFor = pages()[0] && JSON.parse(pages()[0].query.get('q')); await shot('11-browser');
-check(`a second press opens the trade site${wine ? '' : ' in front of the game'}`, isDone(r), r); check('with a search for exactly this item', asksFor?.query.name === "Atziri's Disdain" && asksFor.query.type === 'Gold Circlet' && asksFor.sort.price === 'asc' && decodeURIComponent(pages()[0].path).endsWith('/Test League'), [pages()[0]?.path, asksFor]); check('without a stray key in the game', noKeys(r), r.game);
+check(`a second press lets the panel be changed, and a third one opens the trade site${wine ? '' : ' in front of the game'}`, isDone(r), r); check('with a search for exactly this item', asksFor?.query.name === "Atziri's Disdain" && asksFor.query.type === 'Gold Circlet' && asksFor.sort.price === 'asc' && limits(asksFor.query) === '54 15 32' && decodeURIComponent(pages()[0].path).endsWith('/Test League'), [pages()[0]?.path, asksFor]); check('without a stray key in the game', noKeys(r), r.game);
 if (wine) check('without a browser, the game gets the focus back after a while', await mode('hidden', 13_000) && await soon(gameHasFocus), [(await ui()).mode, await ask('front')]);
 await backToGame(); check('the game goes on as before', gameHasFocus() && await mode('hidden'), await ask('front')); mark(); await press('x'); await sleep(150); check('and Ctrl is not stuck', received().includes('down 58'), received());
 for (const [what, ...how] of [['the browser is running already', 80], ['the cursor moved a little over the item', 80, [14, 8]], ['the two presses are 40 ms apart', 45, [0, 0], 40], ['the keys are held for 2.5 seconds', 2500]]) {
   r = await openOffers(...how); if (how[0] > 1000) await shot('11-browser-held'); check(`also when ${what}`, isDone(r) && noKeys(r), r);
   await backToGame(); check('and back', gameHasFocus() && await mode('hidden'), await ask('front')); mark(); await press('x'); await sleep(150); check('without a stuck Ctrl', received().includes('down 58'), received());
 }
-if (!wine) { // for comparison only: what happens without taking the focus first
-  await page(() => bridge.send('openDirectly', true));
-  for (const hold of [80, 80, 80, 2500]) { r = await openOffers(hold); say(`     directly, held ${hold} ms: ${JSON.stringify(r).slice(0, 700)}`); await shot(`14-directly-${hold}`); await backToGame(); }
-  await page(() => bridge.send('openDirectly', false)); await closeBrowser(); await backToGame();
-}
+if (!wine) { await closeBrowser(); await backToGame(); }
 check('the app itself never asked the trade site for anything', !searches().length, trade.requests.map((q) => q.path));
 
 part('other things under the cursor');
 await reset(); await move(POINT.currency); await sleep(300); await tap('ctrl+d'); check('currency shows its price on the exchange', await says(["Gemcutter's Prism", 'Stack of 15', 'Currency Exchange']), (await ui()).check); await shot('8-currency');
-await reset(); await move(POINT.gem); await sleep(300); await tap('ctrl+d'); check('a gem has no price, but offers on the trade site', await says(['Herald of Thunder', 'No list has prices', 'again opens the trade site']), (await ui()).check); check('beside its tooltip', (await beside('gem')).ok, await beside('gem')); await shot('9-gem');
+await reset(); await move(POINT.gem); await sleep(300); await tap('ctrl+d'); check('a gem has no price, but offers on the trade site', await says(['Herald of Thunder', 'No list has prices', 'again to change the search']), (await ui()).check); check('beside its tooltip', (await beside('gem')).ok, await beside('gem')); await shot('9-gem');
+await reset(); await move(POINT.ring); await sleep(300); await tap('ctrl+d'); check('a rare item shows what its price depends on', await says(['Cataclysm Turn', 'What the price depends on', '+105% total Elemental Resistance', 'Matters less', '+21 to Strength', 'No estimate, because live offers are off']), (await ui()).check); check('beside its tooltip, too', (await beside('ring')).ok, await beside('ring')); await shot('9-ring');
 await reset(); await tap('ctrl+d'); check('says so if there is no item', await says('No item found here'), (await ui()).check);
 await reset(); await move(ITEM.perfectChaos); await tap('ctrl+g'); check('Ctrl+G still shows its card', await mode('card') && (await ui()).card.includes('Perfect Chaos Orb'), await ui());
 
@@ -286,9 +284,22 @@ await reset(); await tap('ctrl+g'); await mode('table'); await sleep(400); await
 check('and stays on', (await page(() => document.querySelector('#offers-in-panel').checked)) === true && JSON.parse(fs.readFileSync(path.join(data, 'settings.json'), 'utf8')).offersInPanel === true);
 await page(() => document.querySelector('#checkHotkey').click()); await sleep(200); await tap('f8'); await sleep(300); check('the key can be changed', /F8/.test(await page(() => document.querySelector('#checkHotkey').innerText)), await page(() => document.querySelector('#checkHotkey').innerText));
 await press('esc'); await press('esc'); await mode('hidden'); await sleep(600); await move(POINT.unique); await sleep(300); const again = Date.now(); await tap('f8', 45); check('the new key shows the value and the offers', await says(LIVE), [(await ui()).mode, (await ui()).check]); say(`     after ${Date.now() - again} ms`); await sleep(300); await shot('13-live');
-const query = searches()[0]?.body.query; check('found with a search for exactly this item', query?.name === "Atziri's Disdain" && query?.type === 'Gold Circlet', query); say(`     asked as ${searches()[0]?.headers['user-agent']}`); const before = searches().length;
+const query = searches()[0]?.body.query; check('found with a search for exactly this item', query?.name === "Atziri's Disdain" && query?.type === 'Gold Circlet' && limits(query) === '54 15 32', query); say(`     asked as ${searches()[0]?.headers['user-agent']}`); const before = searches().length;
 await reset(); await move(POINT.unique); await sleep(300); await tap('f8', 45); check('looking again shows the same', await says(LIVE), (await ui()).check); check('without searching again', searches().length === before, searches().length - before);
+const first = searches().length; await reset(); await move(POINT.ring); await sleep(300); await tap('f8'); check('estimates what a rare item is worth from similar ones', await says(['Cataclysm Turn', '≈', 'estimate. The', 'Compared with', 'similar in', '+105% total Elemental Resistance', 'Cheapest offers since yesterday', 'Instant buyouts']) && /\d% (better|worse)|as good/.test((await ui()).check), (await ui()).check); check('with a search for its most valuable modifiers', limits(searches()[first]?.body.query) === '12 22 126 10', limits(searches()[first]?.body.query)); await shot('13-live-ring');
 await reset(); await move(POINT.gem); await sleep(300); await tap('f8'); check('reads a gem and its level', await says(['Herald of Thunder', '≈', 'ago']) && searches().at(-1).body.query.filters.misc_filters.filters.gem_level.min === 12, [(await ui()).check, searches().at(-1)?.body.query]);
+// ---- changing the search with the real mouse and keyboard
+const inEditor = (selector, n = 0) => page(`() => { const r = document.querySelectorAll(${JSON.stringify(selector)})[${n}]?.getBoundingClientRect(); return r && [r.x + r.width / 2, r.y + r.height / 2].map((v) => v * devicePixelRatio); }`);
+const at = async (selector, n = 0) => { const p = await inEditor(selector, n), o = (await windows()).find((w) => w.title === TITLE); return [Math.round(o.area[0] + p[0]), Math.round(o.area[1] + p[1])]; };
+await reset(); await move(POINT.ring); await sleep(300); mark(); await tap('f8'); await says(['Cataclysm Turn', 'Compared with']); await sleep(400); await tap('f8');
+check('a second press opens the editor and takes the focus', await soon(async () => (await ui()).mode === 'edit' && !gameHasFocus()), [(await ui()).mode, await ask('front')]); await sleep(400);
+await move(NOTHING); await sleep(700); check('it stays when the cursor leaves the item', (await ui()).mode === 'edit', (await ui()).mode);
+const n0 = searches().length; await clickAt(await at('.line input[type=checkbox]', 1)); await clickAt(await at('.line input[type=number]', 0)); await sleep(150); await press('9'); await press('0'); await sleep(200);
+check('ticks and numbers can be changed', JSON.stringify(await page(() => [document.querySelectorAll('.line input[type=checkbox]')[1].checked, document.querySelectorAll('.line input[type=number]')[0].value])) === '[false,"90"]', await page(() => [...document.querySelectorAll('.line input')].map((e) => e.type === 'number' ? e.value : e.checked))); check('without searching by itself', searches().length === n0);
+await clickAt(await at('.actions .main')); check('Search asks for just that', await soon(() => searches().length > n0) && limits(searches().at(-1).body.query) === '90 126 10', limits(searches().at(-1)?.body.query)); check('and says how many there are', await soon(async () => (await ui()).check.includes('match your search')), (await ui()).check); await sleep(300);
+await move(await at('.results tbody tr', 1)); await sleep(300); const details = await page(() => document.querySelector('#offer').hidden ? '' : document.querySelector('#offer').innerText); check('pointing at an offer shows its item', /Sold by Seller/.test(details) && /yours/.test(details), details); await shot('15-editor');
+await press('esc'); check('Esc goes back to the game', await mode('hidden') && await soon(gameHasFocus), [(await ui()).mode, await ask('front')]); mark(); await press('x'); await sleep(150); check('which gets the keys again, without a stuck Ctrl', received().includes('down 45') || received().includes('down 58'), received());
+await reset(); await move(POINT.ring); await sleep(300); await tap('f8'); await says(['Cataclysm Turn']); await sleep(400); await tap('f8'); await soon(async () => (await ui()).mode === 'edit'); await sleep(300); await tap('ctrl+g'); check('Ctrl+G goes on to the table', await mode('table'), (await ui()).mode); await press('esc'); check('and from there back to the game', await mode('hidden') && await soon(gameHasFocus), await ask('front'));
 trade.limit = 60; await reset(); await move(POINT.gem); await sleep(300); await tap('f8'); check('an earlier answer needs no request', await says(['Herald of Thunder', '≈']), (await ui()).check); trade.limit = 0;
 mark(); await reset(); await move(POINT.unique); await sleep(300); mark(); await tap('ctrl+d'); await sleep(700); check('the old key belongs to the game again', (await ui()).mode === 'hidden' && received().includes('down 44 ctrl'), [(await ui()).mode, received()]);
 }

@@ -10,7 +10,8 @@
 // The second one is for any item (see item-check.js):
 //
 //   over an item             panel with its value beside its tooltip
-//   over the same item again its offers on the trade site, in the browser
+//   over the same item again the panel stays, and the search in it can be changed
+//   once more                that search on the trade site, in the browser
 //
 //   GameWindow   is the game focused, where is it, and what does it show?
 //   ItemGrabber  which item is under the cursor? (first hotkey, through the clipboard)
@@ -90,7 +91,7 @@ function start() {
     reader: new TooltipReader(),
     check: new PriceCheck({
       names: JSON.parse(readFileSync(NAMES, 'utf8')),
-      site: new TradeSite({ fetch: net.fetch, base: TRADE }),
+      site: new TradeSite({ fetch: net.fetch, base: TRADE, log }),
       base: TRADE,
     }),
   });
@@ -122,23 +123,22 @@ function start() {
   const checkTaps = new TapFilter();
   async function onCheckHotkey() {
     const tap = checkTaps.trigger();
-    if (tap && (await tap) && game.hasFocus) itemCheck.press(screen.getCursorScreenPoint());
+    if (tap && (await tap) && (game.hasFocus || overlay.mode === 'edit')) itemCheck.press(screen.getCursorScreenPoint());
   }
 
-  let isDirect = false;
+  itemCheck.on('edit', () => {
+    openedFromGame = true;
+    gameMissedRelease = true;
+    takeFocus('checkHotkey');
+  });
+
   let openings = 0;
   itemCheck.on('open', async (page) => {
     const number = ++openings;
-    if (isDirect) {
-      overlay.hide();
-      const { mods, key } = parseHotkey(settings.get('checkHotkey'));
-      for (const name of [key, ...mods]) grabber.toggleKey(name, 'up');
-      shell.openExternal(page);
-      return;
-    }
     openedFromGame = true;
     gameMissedRelease = true;
-    // Windows only lets a program bring another one to the front while it is in front itself.
+    // With the focus here, the rest of a long key press doesn't reach the game while the browser
+    // starts. It also makes sure that Windows lets the browser come to the front.
     await takeFocus('checkHotkey');
     // Still held down, Ctrl+D would mean "bookmark this page" to the browser.
     const { mods, key } = parseHotkey(settings.get('checkHotkey'));
@@ -158,6 +158,11 @@ function start() {
     if (overlay.mode === 'table') {
       gameMissedRelease = false; // Ctrl is down right now, and must stay so for the next press
       if (await tap) backToGame();
+      return;
+    }
+    if (overlay.mode === 'edit') {
+      // The focus is here already, so only what is shown changes.
+      if (await tap) overlay.showTable(game.bounds, null);
       return;
     }
     if (!game.hasFocus) return;
@@ -211,7 +216,7 @@ function start() {
       await sleep(50);
       if (!game.hasFocus || !overlay.takesFocus) return;
     }
-    log(`Windows kept the focus on the game, so the ${overlay.mode === 'table' ? 'table needs a click before typing' : 'browser may stay behind it'}`);
+    log(`Windows kept the focus on the game, so the ${overlay.mode === 'opening' ? 'browser may stay behind it' : 'overlay needs a click before typing'}`);
   }
 
   function backToGame() {
@@ -268,7 +273,6 @@ function start() {
   };
 
   const requests = {
-    openDirectly: (on) => (isDirect = on),
     ready() {
       sendSettings();
       sendData();
@@ -276,6 +280,9 @@ function start() {
     blank: () => overlay.emit('blank'),
     close: backToGame,
     refresh: () => prices.refresh(),
+    changeSearch: (edits) => itemCheck.change(edits),
+    searchOffers: (edits) => itemCheck.search(edits),
+    openOffers: (edits) => itemCheck.open(edits),
     openSite: () => shell.openExternal(SITE),
     showLog: () => shell.showItemInFolder(log.file),
     quit: () => app.quit(),

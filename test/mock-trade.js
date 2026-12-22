@@ -1,18 +1,27 @@
 // A stand-in for the official trade site: the same addresses and answers, with made-up offers.
 // Run directly to use it with the app: POE2_OVERLAY_TRADE=http://127.0.0.1:8788 npm start
 
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 
 const MINUTE = 60_000;
+const { stats } = JSON.parse(readFileSync(new URL('../assets/names.json', import.meta.url), 'utf8'));
+/** What the site calls a modifier or total, by its id. */
+export const textOf = new Map(Object.entries(stats).flatMap(([text, ids]) => ids.map((id) => [id, text])));
 
 /**
- * @param offers  (query) => [{ amount, currency, minutes }], what a search finds, in any order
- * @returns { url, requests, close, limit, state }: set "limit" to refuse everything with that wait
- *          in seconds, or "state" to change how much of the allowance is said to be used
+ * @param offers  (query) => [{ amount, currency, minutes, mods, runes, properties, name, type,
+ *                itemLevel, seller }], all but the first three optional. That's what a search
+ *                finds, in any order. "mods" are lines such as "+20 to Strength", and "properties"
+ *                looks like { 'Evasion Rating': 254 }
+ * @returns { url, requests, close, limit, rule, state, most }: set "limit" to refuse everything with
+ *          that wait in seconds, "rule" and "state" to change the allowance and how much of it is
+ *          said to be used (see allowance.js for what they mean), or "most" to refuse searches with
+ *          more modifiers than that. "refuses" does the same by the id of a modifier
  */
 export async function startMockTrade({ port = 0, offers = someOffers } = {}) {
-  const mock = { requests: [], limit: 0, state: '1:10:0' };
+  const mock = { requests: [], limit: 0, rule: '100:10:60', state: '1:10:0', most: Infinity, refuses: () => false };
   const found = new Map();
   const listings = new Map();
 
@@ -28,7 +37,7 @@ export async function startMockTrade({ port = 0, offers = someOffers } = {}) {
       response.end(JSON.stringify(answer));
     };
     if (mock.limit) return send(429, { error: { code: 3, message: 'Rate limit exceeded' } }, { 'Retry-After': String(mock.limit) });
-    const limits = { 'X-Rate-Limit-Rules': 'Ip', 'X-Rate-Limit-Ip': '100:10:60', 'X-Rate-Limit-Ip-State': mock.state };
+    const limits = { 'X-Rate-Limit-Rules': 'Ip', 'X-Rate-Limit-Ip': mock.rule, 'X-Rate-Limit-Ip-State': mock.state };
 
     // What a browser gets that opens a search.
     if (url.pathname.startsWith('/trade2/search/poe2/')) {
@@ -38,6 +47,9 @@ export async function startMockTrade({ port = 0, offers = someOffers } = {}) {
 
     if (url.pathname.startsWith('/api/trade2/search/poe2/') && request.method === 'POST') {
       const { query } = sent.body;
+      if (query.stats.flatMap(({ filters }) => filters).length > mock.most || query.stats.some(({ filters }) => filters.some(({ id }) => mock.refuses(id)))) {
+        return send(400, { error: { code: 2, message: 'Query is too complex. Please reduce the amount of filters used. Logging in will increase this limit.' } }, limits);
+      }
       const isToday = query.filters.trade_filters.filters.indexed?.option === '1day';
       const worth = ({ amount, currency }) => amount * ({ divine: 300, chaos: 7 }[currency] ?? 1);
       const entries = offers(query)
@@ -62,23 +74,56 @@ export async function startMockTrade({ port = 0, offers = someOffers } = {}) {
   return mock;
 }
 
-function listing({ id, amount, currency, minutes, isInPerson }) {
+function listing({ id, amount, currency, minutes, mods = [], runes = [], properties = {}, name = '', type = 'Mock', itemLevel = 82, seller = 'Seller' }) {
   return {
     id,
     listing: {
       method: 'psapi',
       indexed: new Date(Date.now() - minutes * MINUTE).toISOString(),
-      ...(!isInPerson && { fee: 1200 }),
-      account: { name: 'Seller#1234', online: { league: 'Mock' } },
+      fee: 1200,
+      account: { name: `${seller}#1234`, online: { league: 'Mock' } },
       price: { type: '~price', amount, currency },
     },
-    item: { ilvl: 82, name: '', typeLine: 'Mock', baseType: 'Mock', identified: true },
+    item: {
+      ilvl: itemLevel, name, typeLine: type, baseType: type, identified: true,
+      // The second part of a value says in which colour to show it.
+      properties: [{ name: 'Mock', values: [] }, ...Object.entries(properties).map(([name, value]) => ({ name: marked(name), values: [[String(value), 1]] }))],
+      // The site is moving from texts to objects, and sends both.
+      explicitMods: mods.map((text, i) => (i % 2 ? marked(text) : { description: marked(text), hash: 'mock' })),
+      ...(runes.length && { runeMods: runes.map(marked) }),
+    },
   };
 }
 
-/** 23 offers from 2 to 8 divine, listed over the last two days. */
-export function someOffers() {
-  return Array.from({ length: 23 }, (_, i) => ({ amount: 2 + Math.floor(i / 4), currency: 'divine', minutes: ((i * 37) % 23) * 120 + 3 }));
+/** Words that the site explains come as "[Id|Words]", or "[Words]" if both are the same. */
+const marked = (text) => text.replace('Evasion Rating', '[Evasion|Evasion Rating]').replace('Lightning', '[Lightning]').replace('Resistances', '[Resistances]');
+
+// The totals the site searches by, and a modifier that adds to each.
+const ADDS_TO = {
+  '#% total Elemental Resistance': '#% to Cold Resistance',
+  '#% total to Chaos Resistance': '#% to Chaos Resistance',
+  '+# total maximum Life': '# to maximum Life',
+  '+# total maximum Mana': '# to maximum Mana',
+  '#% increased Movement Speed': '#% increased Movement Speed',
+};
+const SHOWN_AS = { ar: 'Armour', ev: 'Evasion Rating', es: 'Energy Shield' };
+
+/** 23 offers from 2 to 8 divine, listed over the last two days. The dearer ones have more of what was asked for. */
+export function someOffers({ stats: groups, filters }) {
+  // Some modifiers have two ids, and an offer has only one of them.
+  const asked = [...new Map(groups.flatMap(({ filters }) => filters).map((filter) => [textOf.get(filter.id), filter])).values()];
+  return Array.from({ length: 23 }, (_, i) => {
+    const more = (value) => (value?.min ?? 1) * (1 + i / 40);
+    return {
+      amount: 2 + Math.floor(i / 4),
+      currency: 'divine',
+      minutes: ((i * 37) % 23) * 120 + 3,
+      mods: asked.map(({ id, value }) => (ADDS_TO[textOf.get(id)] ?? textOf.get(id)).replaceAll('#', Math.round(more(value)))),
+      properties: Object.fromEntries(
+        Object.entries(filters.equipment_filters?.filters ?? {}).map(([filter, value]) => [SHOWN_AS[filter] ?? 'Mock', Math.round(more(value))]),
+      ),
+    };
+  });
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

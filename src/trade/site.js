@@ -16,52 +16,70 @@ const TIMEOUT = 10_000;
 const KEEP = 5 * 60_000;
 // The site hands out at most this many offers per request.
 const PER_REQUEST = 10;
-// A wait up to this long isn't worth telling the player about.
-const PATIENCE = 2_500;
+// A wait up to this long is still better than having to press the key again. The shortest limit of
+// the site is a number of searches in 10 seconds.
+const PATIENCE = 11_000;
 
-/** Something the player should be told in words. "retryIn" is set when waiting will help. */
-export class TradeError extends Error {
-  constructor(message, retryIn = null) {
-    super(message);
-    this.retryIn = retryIn;
-  }
-}
+/** Something the player should be told in words. */
+export class TradeError extends Error {}
+
+/** The search asks for too much at once. The site doesn't say how much it allows, and it varies. */
+export class TooComplexError extends TradeError {}
 
 export class TradeSite {
   #searches;
   #fetches;
   #cache = new Map();
 
-  constructor({ fetch, base, now = Date.now, sleep = delay }) {
-    Object.assign(this, { fetch, base, now, sleep });
+  constructor({ fetch, base, log = () => {}, now = Date.now, sleep = delay }) {
+    Object.assign(this, { fetch, base, log, now, sleep });
     this.#searches = new Allowance(now);
     this.#fetches = new Allowance(now);
   }
 
-  /** Searches for offers, cheapest first. Returns { id, ids, total } */
-  search(league, query, signal) {
+  /**
+   * Searches for offers, cheapest first.
+   * @param isExtra  for a search that is only nice to have. If the site allows too few for that,
+   *                 it is left out
+   * @returns { id, ids, total }, or null if it was left out
+   * @throws TooComplexError if the site wants it to ask for less
+   */
+  search(league, query, { signal, isExtra = false } = {}) {
     return this.#cached(JSON.stringify([league, query]), async () => {
+      if (isExtra && !(await this.#makeRoom(this.#searches, { signal, isExtra }))) return null;
       const { id, result, total } = await this.#send(this.#searches, `/api/trade2/search/${REALM}/${encodeURIComponent(league)}`, {
         body: { query, sort: { price: 'asc' } },
         signal,
       });
+      if (!Array.isArray(result) || !(total >= 0)) throw this.#unreadable({ id, result, total });
       return { id, ids: result, total };
     });
   }
 
-  /** The cheapest offers of a search result, as [{ amount, currency, listedAt }] */
-  offers({ id, ids }, signal) {
-    const wanted = ids.slice(0, PER_REQUEST);
+  /**
+   * Ten offers of a search result, see readOffer(). Fewer if some were sold in the meantime.
+   * @param part  0 for the ten cheapest, 1 for the next ten, and so on
+   */
+  offers({ id, ids }, { part = 0, signal } = {}) {
+    const wanted = ids.slice(part * PER_REQUEST, (part + 1) * PER_REQUEST);
     if (!wanted.length) return Promise.resolve([]);
     return this.#cached(wanted.join(), async () => {
       const { result } = await this.#send(this.#fetches, `/api/trade2/fetch/${wanted.join(',')}?query=${id}&realm=${REALM}`, { signal });
-      return result.filter((entry) => entry?.listing?.price).map(readOffer);
+      if (!Array.isArray(result)) throw this.#unreadable({ result });
+      const offers = [];
+      let trouble = null;
+      for (const entry of result) {
+        if (!entry?.listing?.price) continue; // sold in the meantime
+        try {
+          offers.push(readOffer(entry));
+        } catch {
+          // Perhaps something that came with a new league. The other offers will do.
+          trouble ??= this.#unreadable({ price: entry.listing.price, item: entry.item });
+        }
+      }
+      if (trouble && !offers.length) throw trouble;
+      return offers;
     });
-  }
-
-  /** True when searches are running out and only necessary ones should be made. */
-  get isShort() {
-    return this.#searches.isShort;
   }
 
   async #cached(key, load) {
@@ -69,15 +87,21 @@ export class TradeSite {
     if (hit && this.now() - hit.time < KEEP) return hit.answer;
     const answer = await load();
     for (const [old, { time }] of this.#cache) if (this.now() - time >= KEEP) this.#cache.delete(old);
-    this.#cache.set(key, { time: this.now(), answer });
+    if (answer) this.#cache.set(key, { time: this.now(), answer });
     return answer;
   }
 
-  async #send(allowance, address, { body, signal } = {}) {
-    while (allowance.wait > 0) {
-      if (allowance.wait > PATIENCE) throw busy(allowance.wait);
-      await this.sleep(allowance.wait, undefined, { signal });
+  /** Waits until the next request may go out. Returns false at once if that would take too long. */
+  async #makeRoom(allowance, { signal, isExtra }) {
+    for (let wait; (wait = allowance.waitFor({ isExtra })) > 0; ) {
+      if (wait > PATIENCE) return false;
+      await this.sleep(wait, undefined, { signal });
     }
+    return true;
+  }
+
+  async #send(allowance, address, { body, signal } = {}) {
+    if (!(await this.#makeRoom(allowance, { signal }))) throw busy(allowance.waitFor());
     signal?.throwIfAborted();
     allowance.use();
 
@@ -93,22 +117,55 @@ export class TradeSite {
       });
     } catch (error) {
       if (signal?.aborted) throw error;
-      throw new TradeError(error.name === 'TimeoutError' ? "The trade site didn't answer in time." : "The trade site can't be reached.");
+      this.log(`trade site: ${error.cause ?? error}`);
+      throw new TradeError(error.name === 'TimeoutError' ? 'The trade site didn’t answer in time.' : 'The trade site can’t be reached.');
     }
     allowance.learn(response.headers);
-    if (response.status === 429) throw busy(Math.max(allowance.wait, 1000));
 
     const answer = await response.json().catch(() => null);
+    if (response.ok && answer && !answer.error) return answer;
     // The site explains itself in the answer: { error: { code, message } }
-    if (answer?.error) throw new TradeError(`The trade site said: ${answer.error.message}`);
-    if (!response.ok || !answer) throw new TradeError(`The trade site refused the request (${response.status}).`);
-    return answer;
+    const reason = answer?.error?.message;
+    this.log(`trade site: ${response.status} ${reason ?? 'without a reason'} for ${address} ${body ? JSON.stringify(body.query) : ''}`);
+    if (response.status === 429) throw busy(Math.max(allowance.waitFor(), 1000));
+    if (/too complex/i.test(reason)) throw new TooComplexError('The trade site finds this search too complex. It may still work in your browser, if you are signed in there.');
+    throw new TradeError(reason ? `The trade site said: ${reason}` : `The trade site refused the request (${response.status}).`);
+  }
+
+  #unreadable(answer) {
+    this.log(`trade site: this app can't read ${JSON.stringify(answer)?.slice(0, 2000)}`);
+    return new TradeError('The trade site has changed, and this app can’t read its answers any more.');
   }
 }
 
-const busy = (wait) => {
-  const seconds = Math.ceil(wait / 1000);
-  return new TradeError(`The trade site allows no more searches for ${seconds} seconds.`, seconds);
-};
+const busy = (wait) => new TradeError(`The trade site allows no more searches for ${Math.ceil(wait / 1000)} seconds.`);
 
-const readOffer = ({ listing: { price, indexed } }) => ({ amount: price.amount, currency: price.currency, listedAt: Date.parse(indexed) });
+/**
+ * @returns { amount, currency, listedAt, seller, name, type, itemLevel, isCorrupted,
+ *            properties: ["Evasion Rating: 637"], mods: [{ text: "+80 to maximum Life", source }] },
+ *            with the sources of readItem()
+ */
+function readOffer({ listing: { price, indexed, account }, item }) {
+  // Most mods are objects by now, and some are still just their text.
+  const mods = (source, ...lists) => lists.flatMap((list) => list ?? []).map((mod) => ({ text: withoutLinks(mod.description ?? mod), source }));
+  return {
+    amount: price.amount,
+    currency: price.currency,
+    listedAt: Date.parse(indexed),
+    // "Name#1234", where the number only tells apart people with the same name.
+    seller: account?.name?.replace(/#\d+$/, '') ?? null,
+    name: item.name || null,
+    type: withoutLinks(item.typeLine ?? item.baseType ?? ''),
+    itemLevel: item.ilvl > 0 ? item.ilvl : null,
+    isCorrupted: Boolean(item.corrupted),
+    properties: (item.properties ?? []).filter(({ values }) => values?.length).map(({ name, values }) => `${withoutLinks(name)}: ${values.map(([value]) => value).join(', ')}`),
+    mods: [
+      ...mods('implicit', item.implicitMods),
+      ...mods('explicit', item.explicitMods, item.fracturedMods, item.desecratedMods, item.craftedMods),
+      ...mods('added', item.runeMods, item.enchantMods),
+    ],
+  };
+}
+
+/** "[Critical|Critical Hit] Chance" -> "Critical Hit Chance". The brackets mark words the site explains. */
+const withoutLinks = (text) => text.replace(/\[(?:[^\]|]*\|)?([^\]]*)\]/g, '$1');

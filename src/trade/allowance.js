@@ -1,8 +1,8 @@
 // Keeps requests within the limits the trade site announces with every answer.
 //
 // Going over them locks out the whole internet connection for minutes, including the trade site
-// in the player's browser. So this counts along, and waits before a request instead of after a
-// refusal. The headers look like this:
+// in the player's browser. So this counts along, waits before a request instead of after a refusal,
+// and leaves something for the browser. The headers look like this:
 //
 //   X-Rate-Limit-Rules: Ip
 //   X-Rate-Limit-Ip: 5:10:60,15:60:300        5 requests in 10 seconds, or a 60 second lockout
@@ -22,22 +22,20 @@ export class Allowance {
     this.now = now;
   }
 
-  /** Milliseconds until the next request may go out. */
-  get wait() {
+  /**
+   * Milliseconds until the next request may go out.
+   * @param isExtra  for one that is only nice to have. Those have to do with half of every limit
+   */
+  waitFor({ isExtra = false } = {}) {
     const now = this.now();
     let ready = Math.max(now, this.#lockedUntil);
     for (const { max, seconds } of this.#rules) {
+      const most = isExtra ? Math.floor(max / 2) + 1 : Math.max(max - 1, 1);
       const recent = this.#used.filter((time) => time > now - this.#span(seconds));
-      // With the limit reached, the oldest request that counts has to drop out first.
-      if (recent.length >= max) ready = Math.max(ready, recent[recent.length - max] + this.#span(seconds));
+      // With that many used, the oldest ones have to drop out first.
+      if (recent.length >= most) ready = Math.max(ready, recent[recent.length - most] + this.#span(seconds));
     }
     return ready - now;
-  }
-
-  /** True once more than half of any limit is used, so that nice-to-have requests can be left out. */
-  get isShort() {
-    const now = this.now();
-    return this.#rules.some(({ max, seconds }) => this.#used.filter((time) => time > now - this.#span(seconds)).length * 2 > max);
   }
 
   /** Call when sending a request. */
