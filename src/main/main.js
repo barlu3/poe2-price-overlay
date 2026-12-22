@@ -90,7 +90,7 @@ function start() {
     reader: new TooltipReader(),
     check: new PriceCheck({
       names: JSON.parse(readFileSync(NAMES, 'utf8')),
-      site: new TradeSite({ fetch: net.fetch, base: TRADE }),
+      site: new TradeSite({ fetch: net.fetch, base: TRADE, log }),
       base: TRADE,
     }),
   });

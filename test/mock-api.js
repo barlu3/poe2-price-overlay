@@ -37,12 +37,17 @@ const CATALOGUE = {
 // [name, base, price in exalted, offers, change over the price history]
 const UNIQUES = {
   accessory: [
-    ['Headhunter', 'Heavy Belt', 70_000, 255, 0.25],
+    ['Headhunter', 'Heavy Belt', 70_000, 255, 0.25, { mods: ['+(40-60) to maximum Life', '+(20-40) to Strength'] }],
     ['Mageblood', 'Utility Belt', 98_000, 2883, 0.1],
     ["Someone's New Ring", 'Ring', 12, 4, 0], // one the app's own list of names doesn't have
   ],
   armour: [
-    ["Atziri's Disdain", 'Gold Circlet', 1.5, 8972, -0.4, { lastTradedStepsAgo: 1 }],
+    ["Atziri's Disdain", 'Gold Circlet', 1.5, 8972, -0.4, { lastTradedStepsAgo: 1, mods: [
+      '+(50-90) to maximum Mana',
+      '(10-20)% increased Rarity of Items found',
+      '(10-10)% of Damage taken bypasses Energy Shield', // the way it writes a value that is always the same
+      'Gain (25-35)% of maximum Life as Extra maximum Energy Shield',
+    ] }],
     ['Crown of the Pale King', 'Gold Circlet', 420, 41, 0.3],
   ],
 };
@@ -90,9 +95,9 @@ export function startMockApi({ port = 0, now = Date.now } = {}) {
       CurrentQuantity: traded,
     };
   };
-  const unique = ([name, base, price, offers, change, extra], category, index, steps, stepHours) => {
+  const unique = ([name, base, price, offers, change, extra = {}], category, index, steps, stepHours) => {
     const { PriceLogs, CurrentPrice, CurrentQuantity, IconUrl } = item([name, null, price, offers, change, extra], category, index, steps, stepHours);
-    return { UniqueItemId: index, ItemId: 5000 + index, IconUrl, Text: `${name} ${base}`, Name: name, CategoryApiId: category, ItemMetadata: {}, Type: base, IsChanceable: false, PriceLogs, CurrentPrice, CurrentQuantity };
+    return { UniqueItemId: index, ItemId: 5000 + index, IconUrl, Text: `${name} ${base}`, Name: name, CategoryApiId: category, ItemMetadata: { name, base_type: base, implicit_mods: [], explicit_mods: extra.mods ?? [] }, Type: base, IsChanceable: false, PriceLogs, CurrentPrice, CurrentQuantity };
   };
   const reference = (name) => {
     const [text, apiId, price] = CATALOGUE.currency[1].find((entry) => entry[0] === name);

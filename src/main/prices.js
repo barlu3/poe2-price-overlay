@@ -29,7 +29,7 @@ const UNIQUES_EVERY = 6 * HOUR;
 const PAGE_SIZE = 250; // the API's maximum
 const PARALLEL_REQUESTS = 4;
 const TIMEOUT = 15_000;
-const CACHE_VERSION = 2;
+const CACHE_VERSION = 3;
 // One price per day for the last week. The site's own steps, so its server has the answer ready.
 const DAILY = { dataPoints: 7, frequencyHours: 24 };
 
@@ -44,7 +44,9 @@ const SHORT_NAMES = { exalted: 'ex', divine: 'div', chaos: 'chaos' };
  *   items:   [{ id, key, name, category, icon, price, traded, history }]
  *            price is in base currency; history is averages per step, newest first, null = no trades
  *   uniques: { items, rates, fetchedAt }, or null if they couldn't be loaded
- *            items: [{ name, type, price, offers, history }]  like above, but with a step per day
+ *            items: [{ name, type, price, offers, history, rolls }]  like above, but with a step per
+ *            day. rolls are the modifiers that differ from copy to copy, with the range of each:
+ *            "+(100-150) to maximum Energy Shield"
  *            rates: [{ key, history }]                        what the refs were worth on those days
  */
 export class PriceService extends EventEmitter {
@@ -311,8 +313,12 @@ function toUnique(raw) {
     price: raw.currentPrice > 0 ? raw.currentPrice : null,
     offers: raw.currentQuantity ?? 0,
     history: toHistory(raw),
+    rolls: (raw.itemMetadata?.explicit_mods ?? []).filter(isVarying),
   };
 }
+
+/** "(20-30)" is a range, while a fixed value may be written as "(20-20)". */
+const isVarying = (mod) => [...mod.matchAll(/\((-?[\d.]+)-(-?[\d.]+)\)/g)].some(([, from, to]) => from !== to);
 
 const toHistory = ({ priceLogs }) => priceLogs.map((log) => (log?.price > 0 ? { from: Date.parse(log.time), price: log.price } : null));
 

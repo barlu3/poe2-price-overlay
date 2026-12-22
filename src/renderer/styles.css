@@ -615,7 +615,7 @@ footer {
   --frame: #5d4b30;
   --name: #d6d3d1;
   position: fixed;
-  width: 18.5rem;
+  width: 20.5rem;
   padding-bottom: 0.6rem;
   border: 1px solid var(--frame);
   outline: 1px solid #000;
@@ -718,11 +718,60 @@ footer {
   list-style: none;
 }
 
-#check ol li {
-  display: flex;
-  justify-content: space-between;
-  gap: 0.75rem;
+#check ol {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
   padding-top: 0.25rem;
+}
+
+#check ol.compared {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+/* Hardly anyone asks for a currency with a long name. */
+#check ol .currency {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#check ol li {
+  display: contents;
+}
+
+#check .when {
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* A thin line below each roll, across both columns */
+#check .rolls {
+  row-gap: 0.15rem;
+}
+
+#check meter {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 0.2rem;
+  margin-bottom: 0.25rem;
+}
+
+#check meter::-webkit-meter-inner-element {
+  display: block;
+}
+
+#check meter::-webkit-meter-bar {
+  height: 0.2rem;
+  border: 0;
+  border-radius: 0.1rem;
+  background: #3a3226;
+}
+
+#check meter::-webkit-meter-optimum-value {
+  border-radius: 0.1rem;
+  background: #c9a86a;
 }
 
 #check .again {
@@ -740,8 +789,17 @@ footer {
   font-size: 0.9em;
 }
 
-#check .basis {
-  font-size: 0.9em;
+#check ul li {
+  padding: 0.1rem 0 0 0.8rem;
+  text-indent: -0.8rem;
+}
+
+#check h2.other {
+  margin-top: 0.4rem;
+}
+
+#check .other + ul {
+  color: var(--muted);
 }
 
 #check .source {

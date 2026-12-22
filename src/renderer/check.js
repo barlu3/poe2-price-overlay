@@ -1,9 +1,10 @@
-// The panel beside an item's tooltip in the game: what the item is worth, and the latest offers
-// that are known. It is sent again whenever more is (see price-check.js).
+// The panel beside an item's tooltip in the game: what the item is worth, which of its modifiers
+// that depends on, and the latest offers. It is sent again whenever more is known (see
+// price-check.js, which also explains what is sent).
 
 import { displayHotkey } from '../shared/hotkey.js';
 import { formatPrice, historyIn, pickUnit, quote } from '../shared/pricing.js';
-import { formatAge } from '../trade/estimate.js';
+import { average, formatAge } from '../trade/estimate.js';
 import { h, icon } from './dom.js';
 import { priceTag, trend } from './parts.js';
 
@@ -44,22 +45,26 @@ function onExchange({ item, traded }, dataset, { reference }) {
   ];
 }
 
-function offTheExchange({ check, isOpening }, dataset, { reference }) {
-  const { item, kind, compared, needed, seen, total, value, offers, sample, isShort, problem } = check;
+function offTheExchange({ check, isOpening }, dataset, settings) {
+  const { item, kind, basis, seen, total, value, offers, sample, isShort, problem } = check;
+  const { reference } = settings;
   const isSearching = check.isSearching && !isOpening; // opening the site ends the app's own search
   const one = item.candidates ? null : seen[0];
-  const headline = value ? asOffered(value, total, dataset, reference) : one && total !== 0 ? asSeen(item, one, dataset, reference) : [];
+  const isSoldOut = total === 0 && basis.by === 'any';
+  const headline = value ? asEstimated(check, dataset, reference) : one && !isSoldOut ? asSeen(item, one, dataset, reference) : [];
   const isUnknown = !headline.length && !item.candidates && total === undefined;
   return [
     ...headline,
-    isUnknown && note(withoutPrice(item, kind)),
-    total === 0 && note(`Nobody is selling ${kind === 'same' ? 'this' : 'anything similar'} right now.`),
+    isUnknown && kind !== 'similar' && note(item.rarity === 'unique' ? 'poe2scout has no price for this one.' : 'No list has prices for this kind of item.'),
+    total === 0 && !isSearching && note(nobodySells(kind, basis)),
     problem && h('p', { class: 'problem' }, problem),
     isSearching && note('Searching the trade site…'),
-    offers?.length ? listOf(HEADINGS[sample], offers.map(offered)) : one && !isSearching && listOf('Cheapest offer each day', daily(one, dataset, reference)),
-    isShort && note('The trade site only allows so many searches. Newer offers can be shown again in a few minutes.'),
+    ...(kind === 'rolls' ? rolls(check, one, dataset, reference) : kind === 'similar' ? modifiers(check) : []),
+    kind !== 'same' && item.unread.length > 0 && note(`Not counted, as this app doesn’t know it: ${item.unread.map((text) => `“${text}”`).join(', ')}`),
+    !settings.offersInPanel && kind !== 'same' && note(`No estimate${kind === 'rolls' ? ' for these rolls' : ''}, because live offers are off. The settings say why (${displayHotkey(settings.hotkey)} twice).`),
+    offers?.length ? listOf(HEADINGS[sample], offers.map((offer) => offered(offer, kind)), kind !== 'same' && 'compared') : one && !isSearching && listOf('Cheapest offer each day', daily(one, dataset, reference)),
+    isShort && note('The trade site allows only so many searches at a time. In a few minutes this can be more exact.'),
     item.candidates && listOf('It can be one of these', possible(item.candidates, seen, dataset, reference)),
-    kind === 'similar' && basis(compared, needed),
   ];
 }
 
@@ -75,36 +80,85 @@ function asSeen({ category, corrupted }, { price, offers }, dataset, reference) 
   ];
 }
 
-/** The value according to the offers there are right now. */
-function asOffered({ price, low, high, count }, total, dataset, reference) {
+const CERTAINTY = { high: 'Good estimate. ', medium: 'Rough estimate. ', low: 'Very rough estimate. ' };
+const AS_GOOD = { same: '', rolls: ' with rolls as good', similar: ' that are as good' };
+
+/** The value according to what others ask for the same or a similar item right now. */
+function asEstimated({ kind, total, value }, dataset, reference) {
+  const { price, low, high, count, isLeast, seen, trust } = value;
   const inUnit = (base) => {
-    const unit = pickUnit(base, dataset.refs, reference);
-    return [formatPrice(base / unit.inBase), unit.short];
+    const { inBase, short } = pickUnit(base, dataset.refs, reference);
+    return [formatPrice(base / inBase), short];
   };
   const [from, to] = [inUnit(low), inUnit(high)];
   // "2 to 3 div", but "12 ex to 2 div"
-  const range = low === high ? to.join(' ') : `${from[1] === to[1] ? from[0] : from.join(' ')} to ${to.join(' ')}`;
-  const which = count < total ? `the ${count} cheapest of ${total.toLocaleString('en-US')}` : `the ${count} on sale`;
+  const range = from.join() === to.join() ? to.join(' ') : `${from[1] === to[1] ? from[0] : from.join(' ')} to ${to.join(' ')}`;
+  const isAlike = kind === 'same' && trust === 'high'; // then it's simply what they cost
+  const unit = pickUnit(price, dataset.refs, reference);
+  // More digits would promise more than an estimate can keep.
+  const shown = isAlike || isLeast ? price : Number((price / unit.inBase).toPrecision(2)) * unit.inBase;
+  let grounds;
+  if (isLeast) grounds = `None ${total > seen ? `of the ${seen} cheapest` : 'on sale'} ${kind === 'rolls' ? 'has rolls as good' : 'is as good'}. The closest ${count === 1 ? 'one costs' : 'ones cost'} ${range}.`;
+  else grounds = (isAlike ? '' : CERTAINTY[trust]) + (count === 1 ? `Only one${AS_GOOD[kind].replace('are', 'is')} is on sale.` : `The ${count} cheapest${AS_GOOD[kind]} cost ${range}.`);
   return [
-    h('div', { class: 'value' }, h('span', { class: 'about' }, '≈'), priceTag(price, pickUnit(price, dataset.refs, reference))),
-    note(total === 1 ? 'The only one on sale' : `${range} for ${which}`),
+    h('div', { class: 'value' }, h('span', { class: 'about' }, isLeast ? 'over' : '≈'), priceTag(shown, unit)),
+    note(grounds),
   ];
 }
 
-function withoutPrice({ rarity }, kind) {
-  if (kind === 'similar') return 'No list has a price for this one, as no two rolled items are alike.';
-  return rarity === 'unique' ? 'poe2scout has no price for this one.' : 'No list has prices for this kind of item.';
+function nobodySells(kind, { by }) {
+  if (kind === 'similar') return 'Nobody is selling anything similar right now.';
+  return by === 'any' ? 'Nobody is selling this right now.' : 'Nobody is selling one with rolls like these right now.';
+}
+
+/** Where each roll of a unique is between the worst and the best. */
+function rolls({ traits, value }, one, dataset, reference) {
+  const rows = traits.map(({ words, place }) => [h('span', {}, words), when(percent(place)), h('meter', { value: place })]);
+  const overall = rows.length > 1 ? `: ${percent(average(traits.map(({ place }) => place)))}` : '';
+  return [
+    listOf(`How well it rolled${overall}`, rows, 'rolls'),
+    value && one && note('With any rolls from ', priceTag(one.price, pickUnit(one.price, dataset.refs, reference))),
+  ];
+}
+
+/** What the price of a rare or magic item depends on. The player should be able to judge the comparison. */
+function modifiers({ item, traits, basis, total }) {
+  if (!traits.some(({ weight }) => weight > 0)) return item.unread.length ? [] : [note('As far as this app knows, nobody pays more for any of its modifiers.')];
+  const count = total ? basis.count : traits.filter(({ weight }) => weight >= 1).length || 1;
+  const others = total === 1 ? 'the only one that is' : `${total?.toLocaleString('en-US')} that are`;
+  const list = (part) => h('ul', {}, ...part.map(({ words }) => h('li', {}, words)));
+  const [main, minor] = [traits.slice(0, count), traits.slice(count)];
+  return [
+    h(
+      'section',
+      { class: 'modifiers' },
+      h('h2', {}, total ? `Compared with ${others} similar in` : 'What the price depends on'),
+      list(main),
+      minor.length > 0 && h('h2', { class: 'other' }, 'Matters less'),
+      minor.length > 0 && list(minor),
+    ),
+  ];
 }
 
 const note = (...content) => h('p', { class: 'note' }, ...content);
 
-function listOf(heading, rows) {
-  return h('section', {}, h('h2', {}, heading), h('ol', {}, ...rows.map((columns) => h('li', {}, ...columns))));
+const percent = (share) => `${Math.round(share * 100)}%`;
+
+/** @param rows  a list of columns for each. More than two need a class that says how wide they are */
+function listOf(heading, rows, className) {
+  return h('section', {}, h('h2', {}, heading), h('ol', { class: className }, ...rows.map((columns) => h('li', {}, ...columns))));
 }
 
-function offered({ amount, name, picture, listedAt }) {
+function offered({ amount, name, picture, listedAt, match }, kind) {
   const age = formatAge(Date.now() - listedAt);
-  return [amountTag(amount, name, picture), when(age === 'just now' ? age : `${age} ago`)];
+  return [amountTag(amount, name, picture), kind !== 'same' && when(comparison(match, kind)), when(age === 'just now' ? age : `${age} ago`)];
+}
+
+function comparison(match, kind) {
+  if (match === null) return '';
+  if (kind === 'rolls') return `rolled ${percent(match)}`;
+  const difference = Math.round((match - 1) * 100);
+  return Math.abs(difference) < 5 ? 'as good' : `${Math.abs(difference)}% ${difference > 0 ? 'better' : 'worse'}`;
 }
 
 /** One row per day, newest first, in the currency of the headline and at that day's rates. */
@@ -126,12 +180,6 @@ const when = (text) => h('span', { class: 'when' }, text);
 
 function amountTag(amount, name, picture) {
   return h('span', { class: 'price-tag' }, h('b', {}, formatPrice(amount)), icon(picture, name, 'orb'), h('span', { class: 'currency' }, name));
-}
-
-/** What makes the offers comparable. The player should be able to judge that. */
-function basis(compared, needed) {
-  const heading = needed === compared.length ? 'Similar items have at least' : `Similar items have ${needed} of these, or better`;
-  return h('section', { class: 'basis' }, h('h2', {}, heading), h('ul', {}, ...compared.map((text) => h('li', {}, text))));
 }
 
 /** Beside the tooltip, on the side with more room. */

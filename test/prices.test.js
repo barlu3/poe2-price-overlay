@@ -58,6 +58,7 @@ test('loads what the cheapest offer for each unique cost, day by day', async (t)
   assert.equal(items.length, 5);
   const helmet = items.find(({ name }) => name === "Atziri's Disdain");
   assert.deepEqual([helmet.type, helmet.price, helmet.offers, helmet.history.length], ['Gold Circlet', 1.5, 8972, 7]);
+  assert.deepEqual(helmet.rolls, ['+(50-90) to maximum Mana', '(10-20)% increased Rarity of Items found', 'Gain (25-35)% of maximum Life as Extra maximum Energy Shield'], 'only what differs from copy to copy');
   assert.equal(helmet.history[0], null, 'nobody looked today');
   assert.equal(new Date(helmet.history[1].from).toISOString(), '2026-12-21T00:00:00.000Z');
   assert.deepEqual(rates.map(({ key, history }) => [key, history.length]), [['divine', 7], ['chaos', 7], ['exalted', 7]]);

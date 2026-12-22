@@ -2,24 +2,40 @@
 //
 //   anything the Currency Exchange sells   its price there
 //   uniques                                the cheapest offer on the trade site, now and in the last
-//                                          days, as poe2scout saw it
-//   everything else                        no list has a price for it
+//                                          days, as poe2scout saw it, and how well this one rolled
+//   everything else                        what to compare it by. No list has a price for it
 //
 // All but the first also get the address of a search on the trade site, for the player's browser.
-// Only if the player chose so in the settings, the app does that search itself (see site.js).
+//
+// A roll has no price of its own. What it adds shows only in what others ask for items with similar
+// rolls. If the player chose so in the settings, the app searches for those itself (see site.js) and
+// estimates the price from them. The numbers below come from trying it on made-up markets, in which
+// the true value of every item is known.
 
 import { findItem, fold } from '../shared/pricing.js';
-import { estimate } from './estimate.js';
-import { readItem } from './item.js';
+import { average, estimate } from './estimate.js';
+import { readItem, readOffered } from './item.js';
 import { Lexicon } from './lexicon.js';
 import { pageFor } from './page.js';
 import { buildSearch } from './search.js';
-import { TradeError } from './site.js';
+import { TooComplexError, TradeError } from './site.js';
+import { compare, isRolled, rangesOf, rollsOf, traitsOf } from './traits.js';
 
+// How many offers the panel shows.
 const SHOWN = 6;
-// With fewer similar items than this, the search asked for too much.
-const TOO_FEW = 3;
-const MAX_RETRIES = 2;
+// With fewer similar items than this, the search asked for too much. With plenty of them there is
+// room to ask for more, because the cheapest of many are the worst of them.
+const ENOUGH = 3;
+const GOAL = 12;
+const PLENTY = 30;
+// An offer counts as just as good if it is at most this much worse.
+const TOLERANCE = 0.1;
+// The site allows only a few searches in ten seconds, and the player isn't the only one who waits.
+const SEARCHES = 3;
+// One request shows ten of the offers found.
+const REQUESTS = 2;
+// More traits than this are hard to find together, even when each is only nearly as good.
+const EASY = 3;
 
 export class PriceCheck {
   #lexicon;
@@ -27,6 +43,8 @@ export class PriceCheck {
   #site;
   #base;
   #learnedFrom = null;
+  // How many traits the trade site takes in one search, as far as is known.
+  #most = Infinity;
 
   /**
    * @param names  the content of assets/names.json
@@ -57,53 +75,92 @@ export class PriceCheck {
    * @param item           from identify()
    * @param offersInPanel  the player's choice whether the app may search the trade site itself
    * @param onStep         called with everything known so far, whenever there is more:
-   *   { traded }                  the exchange's entry, for what is sold there. That's all, or:
-   *   { kind, compared, needed }  how the search compares the item, see buildSearch()
-   *   { seen }                    poe2scout's entries for the unique, or for all that it can be
-   *   { page }                    address of the search for the browser
-   *   { isSearching }             whether the following is still to come
-   *   { total, value }            number of offers, and estimate() of the price
-   *   { offers, sample }          up to six as [{ amount, name, picture, listedAt }], newest first.
-   *                               "sample" says which: "all" there are, the cheapest listed "today",
-   *                               or the "cheapest" of any age
-   *   { isShort }                 the ones listed today are missing, to save searches
-   *   { problem }                 why the trade site gave no answer
+   *   { traded }         the exchange's entry, for what is sold there. That's all, or:
+   *   { kind }           how good a comparison there is: the "same" item, the same with other
+   *                      "rolls", or only a "similar" one
+   *   { traits }         what makes it differ from others, the most important first: [{ words,
+   *                      weight, place }]. "weight" is explained in traits.js. "place" is for uniques:
+   *                      0 for the worst roll to 1 for the best
+   *   { basis }          what the search asks for: { by, count }, the first so many of the traits,
+   *                      and "near", "close" or "wide" to their values. "any" means whatever the rolls
+   *   { seen }           poe2scout's prices for the unique, or for all that it can be
+   *   { page }           address of a search for the browser, with the same traits
+   *   { isSearching }    whether there is more to come
+   *   { total, value }   number of offers, and what estimate() makes of those that are just as good.
+   *                      "isLeast" is set if none of the first "seen" ones is, so that the item is
+   *                      worth more than that. "trust" says how reliable the value is: "high",
+   *                      "medium" or "low". All of it may still change
+   *   { offers, sample } up to six as [{ amount, name, picture, listedAt, match }], newest first.
+   *                      "match" is the average place of a unique's rolls, or how a similar item
+   *                      compares: 0.9 is about a tenth worse. "sample" says which offers these are:
+   *                      "all" there are, the cheapest listed "today", or the "cheapest" of any age
+   *   { isShort }        something was left out because the site allows only so many searches
+   *   { problem }        why the trade site gave no answer
    */
   async run(item, { league, dataset, offersInPanel, signal, onStep }) {
     // Uniques can share a name with something on the exchange, but are never sold there.
     const traded = item.rarity !== 'unique' && dataset && findItem(dataset.items, { name: item.type ?? '' });
     if (traded) return onStep({ traded });
 
-    const { kind, query, compared, needed } = buildSearch(item, (text) => this.#lexicon.findTotal(text));
-    const page = () => pageFor(this.#base, league, query);
-    let step = { kind, compared, needed, seen: seenBefore(item, dataset), page: page(), isSearching: offersInPanel };
+    const known = knownAbout(item, dataset);
+    const how = this.#compareBy(item, known);
+    const { kind, traits, ladder, first } = how;
+    const aim = ({ traits: asked, by }) => ({
+      page: pageFor(this.#base, league, asked.length, (count) => buildSearch(item, { traits: asked.slice(0, count), by })),
+      basis: { by, count: asked.length },
+    });
+    // Without a search of its own, the app can't know how much there is to find. Better a bit too
+    // much on the site than nothing at all.
+    const blind = kind === 'similar' && ladder[first].traits.length > EASY ? first - 1 : first;
+    let step = {
+      kind,
+      traits: traits.map(({ inWords, value, weight, place = null }) => ({ words: inWords(value), weight, place })),
+      seen: known.filter(({ price }) => price),
+      isSearching: offersInPanel,
+      ...aim(ladder[offersInPanel ? first : blind]),
+    };
     const advance = (more) => onStep((step = { ...step, ...more }));
     advance();
     if (!offersInPanel) return;
 
     try {
-      const search = (wanted) => this.#site.search(league, wanted, signal);
-      let found = await search(query);
-      // Nothing comparable: ask for one property less, as long as that still says something.
-      const group = query.stats.find(({ type }) => type === 'count');
-      for (let i = 0; i < MAX_RETRIES && found.total < TOO_FEW && group?.value.min > 2 && !this.#site.isShort; i++) {
-        group.value.min--;
-        advance({ needed: step.needed - 1, page: page() });
-        found = await search(query);
+      const search = (rung, options) => this.#search(item, rung, { league, signal, ...options });
+      const show = ({ rung, total, offers, comparable, isLeast }) => {
+        const value = estimate(comparable, total, (currency) => this.#worth(currency, dataset));
+        const isWeak = isLeast || rung.isCut || value?.count < ENOUGH || (kind === 'similar' && rung.by === 'wide');
+        advance({ ...aim(rung), total, value: value && { ...value, isLeast, seen: offers.length, trust: isWeak ? 'low' : how.trust } });
+      };
+
+      // Up or down the ladder, to where there are just enough offers.
+      let best = null;
+      let isShort = false;
+      let [tooMany, at, tooFew] = [-1, first, ladder.length];
+      for (let n = 0; n < SEARCHES && tooFew - tooMany > 1; n++) {
+        if (best?.total) show(best); // the next search may have to wait for its turn
+        const found = await search(ladder[at], { isExtra: n > 0 });
+        isShort = !found;
+        if (isShort) break;
+        const { total } = found;
+        const rank = total < ENOUGH ? total : ENOUGH + at;
+        // If there was nothing, it says more that there is nothing worse either.
+        if (!best?.total || rank > best.rank) best = { rung: found.rung, rank, total, ...(await this.#cheapestOf(found, item, how, signal)) };
+        if (total > PLENTY) [tooMany, at] = [at, Math.min(at + stepsFor(total), tooFew - 1)];
+        else if (total < ENOUGH) [tooFew, at] = [at, Math.max(at - 1, tooMany + 1)];
+        else break;
       }
+      show(best);
 
-      const cheapest = await this.#site.offers(found, signal);
-      advance({ total: found.total, value: estimate(cheapest, (currency) => this.#worth(currency, dataset)) });
-
-      const isAll = found.total <= SHOWN;
-      const isShort = !isAll && this.#site.isShort;
-      const today = isAll || isShort ? [] : await this.#site.offers(await search(listedToday(query)), signal);
-      const offers = (today.length ? today : cheapest).slice(0, SHOWN).sort((a, b) => b.listedAt - a.listedAt);
+      const isAll = best.total <= SHOWN;
+      const recent = isAll || isShort ? null : await search(best.rung, { isExtra: true, isToday: true });
+      const today = recent ? await this.#read(recent, item, how, { signal }) : [];
       advance({
         isSearching: false,
-        isShort,
+        isShort: isShort || (!isAll && !recent),
         sample: isAll ? 'all' : today.length ? 'today' : 'cheapest',
-        offers: offers.map((offer) => this.#describe(offer, dataset)),
+        offers: (today.length ? today : best.offers)
+          .slice(0, SHOWN)
+          .sort((a, b) => b.listedAt - a.listedAt)
+          .map((offer) => this.#describe(offer, dataset)),
       });
     } catch (error) {
       if (signal?.aborted || !(error instanceof TradeError)) throw error;
@@ -111,12 +168,96 @@ export class PriceCheck {
     }
   }
 
-  /** An offer with the name and picture of its currency, instead of the trade site's id for it. */
-  #describe({ amount, currency, listedAt }, dataset) {
+  /**
+   * Searches for what a rung of the ladder asks for, or as much of it as the site allows.
+   * @returns what TradeSite.search() does, and the rung that it was in the end. "isCut" says that
+   *          the site didn't allow all of it
+   */
+  async #search(item, { traits, by }, { league, signal, isExtra, isToday }) {
+    for (;;) {
+      const rung = { traits: traits.slice(0, this.#most), by, isCut: traits.length > this.#most };
+      try {
+        const found = await this.#site.search(league, buildSearch(item, { ...rung, isToday, isLight: true }), { signal, isExtra });
+        return found && { ...found, rung };
+      } catch (error) {
+        if (!(error instanceof TooComplexError) || !rung.traits.length) throw error;
+        // Every refused search counts as well, so the next ones start with what is left.
+        this.#most = rung.traits.length - 1;
+      }
+    }
+  }
+
+  /** Ten offers of a search result, and how each compares with the item. */
+  async #read(found, item, { match }, { part, signal }) {
+    const offers = await this.#site.offers(found, { part, signal });
+    return offers.map((offer) => ({ ...offer, match: match(readOffered(offer, item, this.#lexicon)) }));
+  }
+
+  /**
+   * The cheapest offers of a search result, and which of them say what the item is worth:
+   *   { offers, comparable, isLeast }
+   * That's the ones that are just as good, as a buyer would take them instead. If there are none,
+   * it's the ones that come closest to it, and the item is worth more than those ("isLeast").
+   */
+  async #cheapestOf(found, item, how, signal) {
+    const offers = [];
+    let comparable = [];
+    for (let part = 0; part < REQUESTS && comparable.length < ENOUGH; part++) {
+      const more = await this.#read(found, item, how, { part, signal });
+      if (!more.length) break;
+      offers.push(...more);
+      comparable = offers.filter(({ match }) => match !== null && match >= how.goal - TOLERANCE);
+    }
+    const isLeast = offers.length > 0 && comparable.length === 0;
+    if (isLeast) comparable = offers.toSorted((a, b) => b.match - a.match).slice(0, ENOUGH);
+    return { offers, comparable, isLeast };
+  }
+
+  /**
+   * What to compare an item by, and the searches for it.
+   *   { kind, traits, ladder, first, match, goal, trust }
+   *   ladder  [{ traits, by }] for buildSearch(). Each finds fewer offers than the one before, but
+   *           more similar ones
+   *   first   the one to begin with
+   *   match   says how an offer compares, and "goal" is what it says of the item itself
+   *   trust   how reliable a value from enough of them is. On the made-up markets, half of those with
+   *           "high" trust were less than 1.4 times too high or too low, against 1.8 times with
+   *           "medium" and 2.6 times with "low" trust
+   */
+  #compareBy(item, known) {
+    if (isRolled(item)) {
+      const findTotal = (text) => this.#lexicon.findTotal(text);
+      const traits = traitsOf(item, findTotal);
+      const wanted = traits.filter(({ weight }) => weight > 0);
+      const key = wanted.filter(({ weight }) => weight >= 1).length || 1;
+      const half = (a, b) => Math.ceil((a + b) / 2);
+      const steps = [[half(0, key), 'wide'], [key, 'wide'], [key, 'close'], [key, 'near'], [half(key, wanted.length), 'near'], [wanted.length, 'near']];
+      const rungs = steps.filter(([count, by], i) => i === 0 || count > steps[i - 1][0] || by !== steps[i - 1][1]).map(([count, by]) => ({ traits: wanted.slice(0, count), by }));
+      // Without anything that buyers want, it is worth as much as any other of its kind.
+      const ladder = wanted.length ? rungs : [{ traits: [], by: 'any' }];
+      return { kind: 'similar', traits, ladder, first: Math.max(ladder.findIndex(({ by }) => by === 'close'), 0), match: (offer) => compare(traits, offer, findTotal), goal: 1, trust: item.unread.length ? 'low' : 'medium' };
+    }
+    const rolls = item.rarity === 'unique' ? (known[0]?.rolls ?? []) : [];
+    const ranges = rangesOf(rolls, this.#lexicon);
+    const traits = rollsOf(item, ranges);
+    if (traits.length) {
+      const match = (offer) => average(rollsOf(offer, ranges).map(({ place }) => place));
+      const ladder = [{ traits: [], by: 'any' }, ...['wide', 'close', 'near'].map((by) => ({ traits, by }))];
+      return { kind: 'rolls', traits, ladder, first: 2, match, goal: match(item), trust: traits.length < rolls.length ? 'medium' : 'high' };
+    }
+    // Waystones have modifiers too, but few buyers look at them.
+    const isAlike = !rolls.length && !['magic', 'rare'].includes(item.rarity);
+    return { kind: 'same', traits, ladder: [{ traits, by: 'any' }], first: 0, match: () => 1, goal: 1, trust: isAlike ? 'high' : 'medium' };
+  }
+
+  /** An offer as the panel shows it, with the name and picture of its currency. */
+  #describe({ amount, currency, listedAt, match }, dataset) {
     const ref = dataset?.refs.find(({ id }) => id === currency);
     const name = this.#currencies[currency] ?? currency;
     const picture = ref?.icon ?? (dataset && findItem(dataset.items, { name })?.icon) ?? null;
-    return { amount, name: ref?.short ?? name, picture, listedAt };
+    // Most have short names that everyone uses, and the site's ids are the same: "annul", "regal".
+    const isShort = /^[a-z]{1,9}$/.test(currency);
+    return { amount, name: ref?.short ?? (isShort ? currency : name), picture, listedAt, match };
   }
 
   /** One unit of a currency in the unit of all exchange prices, or null if nobody trades it. */
@@ -127,15 +268,15 @@ export class PriceCheck {
   }
 }
 
-/** What poe2scout knows about a unique. An unidentified one can be several, the dearest first. */
-function seenBefore({ rarity, name, candidates }, dataset) {
+/** How many steps to go when there are too many offers. Each finds very roughly an eighth of the one before. */
+const stepsFor = (total) => Math.max(1, Math.round(Math.log(total / GOAL) / Math.log(8)));
+
+/** poe2scout's entries for a unique. An unidentified one can be several, the dearest first. */
+function knownAbout({ rarity, name, type, candidates }, dataset) {
   if (rarity !== 'unique') return [];
   const names = new Set((candidates ?? [name]).map(fold));
-  return (dataset?.uniques?.items ?? []).filter((unique) => unique.price && names.has(fold(unique.name))).sort((a, b) => b.price - a.price);
-}
-
-/** The same search, but only for offers of the last 24 hours. */
-function listedToday(query) {
-  const { filters } = query.filters.trade_filters;
-  return { ...query, filters: { ...query.filters, trade_filters: { filters: { ...filters, indexed: { option: '1day' } } } } };
+  const found = (dataset?.uniques?.items ?? []).filter((unique) => names.has(fold(unique.name)));
+  // Some exist on several bases, with an entry for each.
+  const isOther = (unique) => unique.type !== type && found.some((other) => other.name === unique.name && other.type === type);
+  return found.filter((unique) => !isOther(unique)).sort((a, b) => b.price - a.price);
 }
