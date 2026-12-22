@@ -4,6 +4,7 @@
 #define _WIN32_WINNT 0x0A00
 #include <windows.h>
 #include <dwmapi.h>
+#include <shellscalingapi.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -68,6 +69,10 @@ int main(void) {
     else if (!strcmp(word, "size")) {
       if (a) { DEVMODEW m = { .dmSize = sizeof m }; m.dmPelsWidth = a; m.dmPelsHeight = b; m.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT; ChangeDisplaySettingsW(&m, 0); Sleep(500); }
       printf("%d %d", GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+    } else if (!strcmp(word, "scale")) { // steps above the usual scaling: 0 is 100%, 2 is 150% on this screen
+      // Not documented, but the only way to change it without signing out.
+      SystemParametersInfoW(0x009F, (UINT)a, NULL, SPIF_UPDATEINIFILE); Sleep(2000);
+      UINT x = 96, y; GetDpiForMonitor(MonitorFromPoint((POINT){ 0, 0 }, MONITOR_DEFAULTTOPRIMARY), MDT_EFFECTIVE_DPI, &x, &y); printf("%u", x);
     } else if (!strcmp(word, "copy")) {
       int n = MultiByteToWideChar(CP_UTF8, 0, rest, -1, NULL, 0); HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, n * sizeof(WCHAR));
       MultiByteToWideChar(CP_UTF8, 0, rest, -1, GlobalLock(h), n); GlobalUnlock(h);

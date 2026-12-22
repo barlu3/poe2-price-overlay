@@ -17,7 +17,7 @@ jobs:
           node-version: 24
       - uses: actions/download-artifact@v8
         with:
-          run-id: 51056985066
+          run-id: 51059477010
           github-token: ${{ github.token }}
           name: PoE2-Price-Overlay-Setup.exe
           path: installer
@@ -26,6 +26,6 @@ jobs:
         working-directory: windows-check
         run: |
           gcc -O2 game.c -o game.exe -lgdi32 -mwindows
-          gcc -O2 hands.c -o hands.exe -lgdi32 -lgdiplus -ldwmapi
+          gcc -O2 hands.c -o hands.exe -lgdi32 -lgdiplus -ldwmapi -lshcore
           ls -l ../installer && sha256sum ../installer/*.exe
       - run: node windows-check/check.mjs installer/PoE2-Price-Overlay-Setup.exe

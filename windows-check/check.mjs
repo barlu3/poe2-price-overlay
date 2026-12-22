@@ -66,10 +66,12 @@ const lines = (name = 'game') => { try { return fs.readFileSync(path.join(here, 
 const mark = (name = 'game') => { marks[name] = lines(name).length; }, received = (name = 'game') => lines(name).slice(marks[name] ?? 0);
 const gameHasFocus = () => lines().filter((l) => l === 'focus' || l === 'blur').at(-1) === 'focus';
 async function startGame(name = 'game', title = 'Path of Exile 2', area) {
-  fs.rmSync(path.join(here, `${name}.log`), { force: true });
-  children.push(spawn(path.join(here, 'game.exe'), [[path.join(here, `${name}.log`), title, area].filter(Boolean).join('|')], { stdio: 'ignore' }));
+  fs.rmSync(path.join(here, `${name}.log`), { force: true }); marks[name] = 0;
+  const child = spawn(path.join(here, 'game.exe'), [[path.join(here, `${name}.log`), title, area].filter(Boolean).join('|')], { stdio: 'ignore' }); children.push(child);
   await until(title, () => lines(name).some((l) => l.startsWith('client')));
+  return child;
 }
+const stop = (child) => new Promise((resolve) => { if (child.exitCode !== null || child.signalCode) return resolve(); child.once('exit', resolve); child.kill(); });
 // The only keys the game may see are the app's own Ctrl+C, and Ctrl itself.
 const clean = (keys) => !keys.some((k) => /^down (?!43 ctrl|11)/.test(k));
 
@@ -85,7 +87,7 @@ async function connect() {
 const ui = () => page(() => ({
   mode: document.body.dataset.mode, card: document.querySelector('#card').innerText, search: document.querySelector('#search').value, focus: document.activeElement.id,
   selected: document.querySelector('tr[aria-selected="true"] .name')?.innerText ?? null, quantity: document.querySelector('#quantity')?.value ?? null,
-  box: ['card', 'panel'].map((name) => { const r = document.getElementById(name).getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }), ratio: devicePixelRatio,
+  box: ['card', 'panel'].map((name) => { const r = document.getElementById(name).getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }), ratio: devicePixelRatio, view: [innerWidth, innerHeight],
   rows: [...document.querySelectorAll('#rows .name')].map((e) => e.innerText), notices: document.querySelector('#notices').innerText, footer: document.querySelector('footer').innerText,
 }));
 const mode = (wanted, ms) => soon(async () => (await ui()).mode === wanted, ms);
@@ -93,6 +95,14 @@ const mode = (wanted, ms) => soon(async () => (await ui()).mode === wanted, ms);
 async function onScreen(index) {
   const s = await ui(), overlay = (await windows()).find((w) => w.title === TITLE); if (!overlay) return 0;
   const [x, y, w, h] = s.box[index].map((v) => Math.round(v * s.ratio)); return Number(await ask(`fill ${overlay.area[0] + x} ${overlay.area[1] + y} ${w} ${h}`));
+}
+/** Waits for that, because the first picture after a window appears takes a moment. */
+const visible = (index, share) => soon(async () => await onScreen(index) > share, 2500);
+/** Distance from a point on the screen to the card, in the page's own pixels. */
+async function fromCard([x, y]) {
+  const s = await ui(), overlay = (await windows()).find((w) => w.title === TITLE); if (!overlay) return Infinity;
+  const [left, top, w, h] = s.box[0].map((v) => v * s.ratio), dx = overlay.area[0] + left - x, dy = overlay.area[1] + top - y;
+  return Math.round(Math.hypot(Math.max(dx, 0, -(dx + w)), Math.max(dy, 0, -(dy + h))) / s.ratio);
 }
 const overlayAboveGame = async () => { const order = (await windows()).map((w) => w.title); return order.includes(TITLE) && order.indexOf(TITLE) < order.indexOf('Path of Exile 2'); };
 const kill = () => { try { execFileSync('taskkill', ['/f', '/t', '/im', EXE], { stdio: 'ignore' }); } catch {} };
@@ -108,6 +118,12 @@ const exe = await until('the installed program', () => find(programs, (f) => f.e
 check('needs no questions and installs for this user', exe.startsWith(programs), exe); say(`     ${((Date.now() - began) / 1000).toFixed(0)} s, ${exe}`);
 const links = [...find(path.join(process.env.USERPROFILE, 'Desktop'), (f) => f.endsWith('Overlay.lnk')), ...find(path.join(process.env.APPDATA, 'Microsoft/Windows/Start Menu'), (f) => f.endsWith('Overlay.lnk'))];
 check('adds desktop and Start menu shortcuts', links.length === 2, links);
+if (!wine) {
+  const { author } = JSON.parse(fs.readFileSync(path.join(here, '../package.json'), 'utf8'));
+  const listed = execFileSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall', '/s', '/v', 'Publisher'], { encoding: 'utf8' });
+  const company = execFileSync('powershell', ['-NoProfile', '-Command', `(Get-Item -LiteralPath '${exe}').VersionInfo.CompanyName`], { encoding: 'utf8' }).trim();
+  check('names the author as the publisher', listed.includes(author) && company === author, [listed, company]);
+}
 
 if (!wine) {
   part('first start, with real prices');
@@ -120,20 +136,24 @@ fs.rmSync(data, { recursive: true, force: true });
 
 part('with the game');
 const api = await startMockApi();
-children.push(spawn(exe, [`--remote-debugging-port=${PORT}`, '--remote-allow-origins=*', ...(wine ? ['--no-sandbox', '--disable-gpu'] : [])], { env: { ...process.env, POE2_OVERLAY_API: api.url }, stdio: 'ignore' }));
-await connect(); await until('prices', async () => (await ui()).rows.length, 30_000);
+async function startApp() {
+  children.push(spawn(exe, [`--remote-debugging-port=${PORT}`, '--remote-allow-origins=*', ...(wine ? ['--no-sandbox', '--disable-gpu'] : [])], { env: { ...process.env, POE2_OVERLAY_API: api.url }, stdio: 'ignore' }));
+  await connect(); await until('prices', async () => (await ui()).rows.length, 30_000);
+}
+await startApp();
 check('the table is up before the game runs', await soon(async () => (await ui()).mode === 'table' && await onScreen(1) > 0.4, 6000), [(await ui()).mode, await onScreen(1)]);
 // Windows may refuse to bring a program to the front that a script started. A click always works.
-await startGame(); await sleep(600); for (let n = 0; n < 4 && !gameHasFocus(); n++) { await clickAt(BESIDE); await sleep(700); }
+const enterGame = async () => { const child = await startGame(); await sleep(600); for (let n = 0; n < 4 && !gameHasFocus(); n++) { await clickAt(BESIDE); await sleep(700); } return child; };
+let game = await enterGame();
 check('the overlay hides when the game takes over', await mode('hidden', 6000), await ui()); await sleep(600);
 check('the game has the focus', gameHasFocus() && await ask('front') === 'Path of Exile 2', [await ask('front'), lines()]);
 
 part('hotkey over an item');
 await ask('copy my own clipboard'); mark(); await move(ITEM.perfectChaos); await tap('ctrl+g');
 check('shows the card', await mode('card'), await ui()); await sleep(300);
-let s = await ui(), seen = await onScreen(0), got = received();
+let s = await ui(), got = received(), seen = await visible(0, 0.7), away = await fromCard(ITEM.perfectChaos);
 check('with the right item and stack', s.card.includes('Perfect Chaos Orb') && s.card.includes('Stack of 7'), s.card);
-check('really visible on the screen, above the game', seen > 0.7 && await overlayAboveGame(), [seen, await windows()]); await shot('2-card');
+check('really visible on the screen, above the game', seen && await overlayAboveGame(), [await onScreen(0), await windows()]); check('right next to the cursor', away <= 50, away); await shot('2-card');
 check('the game keeps the focus', gameHasFocus() && await ask('front') === 'Path of Exile 2', await ask('front'));
 check('the game got one clean Ctrl+C', got.filter((k) => k === 'down 43 ctrl').length === 1 && clean(got), got);
 check('my clipboard text is back', await soon(async () => await ask('paste') === 'my own clipboard'), await ask('paste'));
@@ -141,9 +161,9 @@ mark(); await clickAt([ITEM.perfectChaos[0] + 28, ITEM.perfectChaos[1] + 32]); c
 
 part('same item again');
 await move(ITEM.perfectChaos); await tap('ctrl+g');
-check('opens the table', await mode('table'), (await ui()).mode); await sleep(400); s = await ui(); seen = await onScreen(1);
+check('opens the table', await mode('table'), (await ui()).mode); await sleep(400); s = await ui(); seen = await visible(1, 0.4);
 check('with the item and its stack', s.selected === 'Perfect Chaos Orb' && s.quantity === '7', [s.selected, s.quantity]);
-check('really visible on the screen', seen > 0.4, seen); await shot('3-table');
+check('really visible on the screen', seen, await onScreen(1)); await shot('3-table');
 check('Windows gave it the focus', await ask('front') === TITLE && !gameHasFocus(), await ask('front'));
 
 part('hotkey while the table is open');
@@ -172,16 +192,39 @@ for (const gap of [40, 100, 200]) for (let n = 1; n <= 3; n++) {
   check(`${gap} ms apart, try ${n}: no stray keys`, clean(received()), received());
 }
 
+part('ten cards in a row');
+await reset(); const waits = [];
+for (let n = 0; n < 10; n++) {
+  await move(NOTHING); await mode('hidden'); await sleep(250); await move(ITEM[n % 2 ? 'divine' : 'perfectChaos']);
+  const start = Date.now(); await tap('ctrl+g', 45); await mode('card'); const drawn = Date.now() - start; waits.push(await visible(0, 0.7) ? `${drawn}/${Date.now() - start}` : 'never');
+}
+check('every one shows up on the screen', !waits.includes('never'), waits); say(`     milliseconds from the key press until the page has it / until it is on the screen: ${waits.join(' ')}`);
+
 part('holding Ctrl and going through items');
+if (!wine) { // Wine lets go of a Ctrl key that a program holds down as soon as the mouse moves
 await reset(); await ask(`down ${VK.ctrl}`); const cards = [];
 for (const item of ['divine', 'unique', 'perfectChaos']) { await move(ITEM[item]); await press('g', 70); await sleep(500); cards.push((await ui()).card.split('\n').find((l) => l.length > 1)); }
 await ask(`up ${VK.ctrl}`); check('each one gets its own card', cards.join() === 'Divine Orb,Mageblood,Perfect Chaos Orb', cards); check('no stray keys reach the game', clean(received()), received());
+}
 await reset(); await move(ITEM.divine); await tap('ctrl+g', 1800); await sleep(300); check('holding the hotkey down shows just the card', (await ui()).mode === 'card' && clean(received()), [(await ui()).mode, received()]);
 
 part('another program in front');
 await reset(); await startGame('other', 'Some editor', `${Math.round(W * 0.45)},200,${Math.round(W * 0.4)},400`); await sleep(500); await clickAt([Math.round(W * 0.65), 450]); mark('other'); await tap('ctrl+g'); await sleep(500);
 check('gets the key itself', received('other').includes('down 47 ctrl'), received('other')); check('and no overlay appears', (await ui()).mode === 'hidden', (await ui()).mode);
 await clickAt([300, H - 120]); await move(ITEM.divine); await tap('ctrl+g'); check('the hotkey works again back in the game', await mode('card'), await ui());
+
+const scaled = Number(await ask('scale 2'));
+if (scaled === 144 || wine) {
+  part(`with Windows display scaling at ${Math.round(scaled / 0.96)}%`);
+  kill(); await stop(game); await sleep(1500); await startApp(); s = await ui();
+  const inside = ([x, y, w, h], [vw, vh]) => x >= 0 && y >= 0 && x + w <= vw + 1 && y + h <= vh + 1;
+  check('the page follows the scaling', s.ratio === scaled / 96, s.ratio); check('the whole table fits on the screen', await visible(1, 0.4) && inside(s.box[1], s.view), [s.box[1], s.view]);
+  game = await enterGame(); check('hides for the game', await mode('hidden', 6000) && gameHasFocus(), (await ui()).mode); await sleep(600);
+  await move(ITEM.perfectChaos); mark(); await tap('ctrl+g'); check('shows the card', await mode('card')); seen = await visible(0, 0.7); away = await fromCard(ITEM.perfectChaos);
+  check('visible, right next to the cursor', seen && away <= 50, [await onScreen(0), away]); check('the game keeps the focus and sees one clean Ctrl+C', gameHasFocus() && received().filter((k) => k === 'down 43 ctrl').length === 1 && clean(received()), received()); await shot('5-scaled-card');
+  await tap('ctrl+g'); check('then the table, with the focus', await mode('table') && await visible(1, 0.4) && await ask('front') === TITLE, [(await ui()).mode, await ask('front')]); await shot('6-scaled-table');
+  await press('esc'); check('Esc goes back to the game', await mode('hidden') && await soon(gameHasFocus), (await ui()).mode); await ask('scale 0');
+} else say(`\n# display scaling cannot be changed on this machine (${scaled})`);
 
 part('uninstalling');
 kill(); await sleep(1500);
