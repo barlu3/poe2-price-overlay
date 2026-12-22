@@ -33,6 +33,27 @@ test('one bad value does not reset the rest', (t) => {
   assert.equal(settings.get('reference'), 'chaos');
 });
 
+test('the app only searches the trade site itself if the player said so', (t) => {
+  const file = tempFile(t, '{"offersInPanel":"yes"}');
+  const settings = new Settings(file);
+  assert.equal(settings.get('offersInPanel'), false);
+  settings.set('offersInPanel', true);
+  assert.equal(new Settings(file).get('offersInPanel'), true);
+});
+
 test('an unreadable file falls back to defaults', (t) => {
   for (const content of ['{oops', 'null', '']) assert.equal(new Settings(tempFile(t, content)).get('hotkey'), 'Ctrl+G');
+});
+
+test('the two hotkeys are never the same', (t) => {
+  const keys = (content) => {
+    const settings = new Settings(tempFile(t, content));
+    return [settings.get('hotkey'), settings.get('checkHotkey')];
+  };
+  assert.deepEqual(keys('{}'), ['Ctrl+G', 'Ctrl+D']);
+  assert.deepEqual(keys('{"hotkey":"F7","checkHotkey":"F8"}'), ['F7', 'F8']);
+  // Chosen before there was a second one
+  assert.deepEqual(keys('{"hotkey":"Ctrl+D"}'), ['Ctrl+D', 'Ctrl+G']);
+  assert.deepEqual(keys('{"hotkey":"F7","checkHotkey":"F7"}'), ['F7', 'Ctrl+D']);
+  assert.deepEqual(keys('{"checkHotkey":"Ctrl+C"}'), ['Ctrl+G', 'Ctrl+D']);
 });

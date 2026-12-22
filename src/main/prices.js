@@ -1,9 +1,14 @@
-// Fetches exchange prices from poe2scout and keeps the latest copy in memory and on disk.
+// Fetches prices from poe2scout and keeps the latest copy in memory and on disk.
 //
 // API contract: https://github.com/poe2scout/poe2scout (net/Poe2scout.Api/Handlers).
-// The numbers are volume-weighted averages of trades completed during one past hour, taken from
-// GGG's official currency exchange feed. They change once an hour, so asking more often than
-// that only adds load to a free community service.
+//
+// Prices on the Currency Exchange are volume-weighted averages of trades completed during one past
+// hour, taken from GGG's official feed. They change once an hour, so asking more often than that
+// only adds load to a free community service.
+//
+// The price of a unique is something else: the cheapest offer on the trade site at the moment
+// poe2scout looked, which is about once a day. It only counts offers that can be bought at once,
+// and none for corrupted items except jewels.
 
 import { EventEmitter } from 'node:events';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
@@ -17,12 +22,16 @@ const MINUTE = 60_000;
 const PUBLISH_DELAY = 12 * MINUTE;
 // Floor between automatic refreshes, for when new data is late or the service is struggling.
 const MIN_REFRESH = 10 * MINUTE;
+// Doubles every time in a row, because a problem that lasts won't go away by asking more often.
 const RETRY_AFTER_ERROR = MINUTE;
+const UNIQUES_EVERY = 6 * HOUR;
 
 const PAGE_SIZE = 250; // the API's maximum
 const PARALLEL_REQUESTS = 4;
 const TIMEOUT = 15_000;
-const CACHE_VERSION = 1;
+const CACHE_VERSION = 2;
+// One price per day for the last week. The site's own steps, so its server has the answer ready.
+const DAILY = { dataPoints: 7, frequencyHours: 24 };
 
 const SHORT_NAMES = { exalted: 'ex', divine: 'div', chaos: 'chaos' };
 
@@ -30,10 +39,13 @@ const SHORT_NAMES = { exalted: 'ex', divine: 'div', chaos: 'chaos' };
  * Emits "change" whenever `dataset`, `leagues` or `status` changes.
  *
  * A dataset looks like:
- *   { league, refs, categories, items, tradesUntil, fetchedAt, failed }
- *   refs:  [{ id, name, short, icon, inBase, isBase }]        currencies prices can be shown in
- *   items: [{ id, key, name, category, icon, price, traded, history }]
- *          price is in base currency; history is averages per step, newest first, null = no trades
+ *   { league, refs, categories, items, uniques, tradesUntil, fetchedAt, failed }
+ *   refs:    [{ id, name, short, icon, inBase, isBase }]      currencies prices can be shown in
+ *   items:   [{ id, key, name, category, icon, price, traded, history }]
+ *            price is in base currency; history is averages per step, newest first, null = no trades
+ *   uniques: { items, rates, fetchedAt }, or null if they couldn't be loaded
+ *            items: [{ name, type, price, offers, history }]  like above, but with a step per day
+ *            rates: [{ key, history }]                        what the refs were worth on those days
  */
 export class PriceService extends EventEmitter {
   leagues = [];
@@ -50,6 +62,7 @@ export class PriceService extends EventEmitter {
   #chosenLeague;
   #running = null;
   #nextRefresh = 0;
+  #failures = 0;
 
   constructor({ fetch, base, userAgent, cacheDir, league, now = Date.now }) {
     super();
@@ -109,7 +122,7 @@ export class PriceService extends EventEmitter {
       this.#setStatus({ loading: false, error: null });
       await this.#save();
     } catch (error) {
-      this.#nextRefresh = this.#now() + (error.retryAfter ?? RETRY_AFTER_ERROR);
+      this.#nextRefresh = this.#now() + (error.retryAfter ?? this.#retryDelay());
       this.#setStatus({ loading: false, error: describe(error) });
     }
   }
@@ -122,7 +135,12 @@ export class PriceService extends EventEmitter {
   #scheduleFrom(dataset) {
     const newDataAt = (dataset.tradesUntil ?? dataset.fetchedAt) + HOUR + PUBLISH_DELAY;
     this.#nextRefresh = Math.max(newDataAt, dataset.fetchedAt + MIN_REFRESH);
-    if (dataset.failed.length) this.#nextRefresh = dataset.fetchedAt + RETRY_AFTER_ERROR;
+    if (dataset.failed.length || !dataset.uniques) this.#nextRefresh = dataset.fetchedAt + this.#retryDelay();
+    else this.#failures = 0;
+  }
+
+  #retryDelay() {
+    return Math.min(RETRY_AFTER_ERROR * 2 ** this.#failures++, HOUR);
   }
 
   async #loadLeagues() {
@@ -176,16 +194,17 @@ export class PriceService extends EventEmitter {
     if (!refs.length) throw new Error('poe2scout returned no reference currencies');
 
     // One category failing should not hide the others, so keep its previous items if there are any.
-    const previous = this.dataset?.league.value === league.value ? this.dataset.items : [];
+    const previous = this.dataset?.league.value === league.value ? this.dataset : null;
     const failed = [];
     let lastError;
-    const lists = await mapLimit(categories.currencyCategories, PARALLEL_REQUESTS, async (category) => {
+    const lists = await mapLimit(categories.currencyCategories, PARALLEL_REQUESTS, async ({ apiId, label }) => {
       try {
-        return await this.#loadCategory(root, category.apiId);
+        const query = { category: apiId, dataPoints: HISTORY_STEPS, frequencyHours: STEP_HOURS };
+        return (await this.#getAll(`${root}/Currencies/ByCategory`, query)).map((raw) => toItem(raw, apiId));
       } catch (error) {
         lastError = error;
-        failed.push(category.label);
-        return previous.filter((item) => item.category === category.apiId);
+        failed.push(label);
+        return previous?.items.filter((item) => item.category === apiId) ?? [];
       }
     });
     if (failed.length && failed.length === lists.length) throw lastError;
@@ -195,6 +214,7 @@ export class PriceService extends EventEmitter {
       refs,
       categories: categories.currencyCategories.map(({ apiId, label, icon }) => ({ id: apiId, label, icon })),
       items: lists.flat(),
+      uniques: await this.#loadUniques(root, categories.uniqueCategories ?? [], refs, previous?.uniques),
       // `epoch` is the start of the hour the newest trades fall in.
       tradesUntil: snapshot ? snapshot.epoch * 1000 + HOUR : null,
       fetchedAt: this.#now(),
@@ -202,15 +222,36 @@ export class PriceService extends EventEmitter {
     };
   }
 
-  async #loadCategory(root, category) {
-    const items = [];
+  /** Without them only the panel for uniques is poorer, so a failure must not cost the rest. */
+  async #loadUniques(root, categories, refs, previous) {
+    if (previous && this.#now() - previous.fetchedAt < UNIQUES_EVERY) return previous;
+    if (!categories.length) return { items: [], rates: [], fetchedAt: this.#now() };
+    try {
+      const lists = await mapLimit(
+        [['Currencies', 'currency'], ...categories.map(({ apiId }) => ['Uniques', apiId])],
+        PARALLEL_REQUESTS,
+        ([kind, category]) => this.#getAll(`${root}/${kind}/ByCategory`, { category, ...DAILY }),
+      );
+      const [currencies, ...uniques] = lists;
+      return {
+        items: uniques.flat().map(toUnique),
+        rates: currencies.map((raw) => ({ key: raw.apiId, history: toHistory(raw) })).filter(({ key }) => refs.some(({ id }) => id === key)),
+        fetchedAt: this.#now(),
+      };
+    } catch {
+      return previous ?? null;
+    }
+  }
+
+  /** Every entry of a list that the API hands out in pages. */
+  async #getAll(route, query) {
+    const entries = [];
     for (let page = 1, pages = 1; page <= pages; page++) {
-      const query = new URLSearchParams({ category, page, perPage: PAGE_SIZE, dataPoints: HISTORY_STEPS, frequencyHours: STEP_HOURS });
-      const body = await this.#get(`${root}/Currencies/ByCategory?${query}`);
-      items.push(...body.items.map((raw) => toItem(raw, category)));
+      const body = await this.#get(`${route}?${new URLSearchParams({ ...query, page, perPage: PAGE_SIZE })}`);
+      entries.push(...body.items);
       pages = body.pages;
     }
-    return items;
+    return entries;
   }
 
   async #get(route, attempt = 1) {
@@ -259,9 +300,21 @@ function toItem(raw, category) {
     icon: raw.iconUrl,
     price: raw.currentPrice > 0 ? raw.currentPrice : null, // the API sends 0 for "never traded"
     traded: raw.currentQuantity ?? 0,
-    history: raw.priceLogs.map((log) => (log?.price > 0 ? { from: Date.parse(log.time), price: log.price } : null)),
+    history: toHistory(raw),
   };
 }
+
+function toUnique(raw) {
+  return {
+    name: raw.name,
+    type: raw.type,
+    price: raw.currentPrice > 0 ? raw.currentPrice : null,
+    offers: raw.currentQuantity ?? 0,
+    history: toHistory(raw),
+  };
+}
+
+const toHistory = ({ priceLogs }) => priceLogs.map((log) => (log?.price > 0 ? { from: Date.parse(log.time), price: log.price } : null));
 
 /** The API sends PascalCase keys. Lower-casing the first letter also accepts camelCase, should that change. */
 function camelKeys(value) {

@@ -1,7 +1,14 @@
 # PoE2 Price Overlay
 
-Press a key in Path of Exile 2 and see what a currency item is worth, without walking to the
-Currency Exchange. Prices come from [poe2scout](https://poe2scout.com).
+Hover an item in Path of Exile 2 and press a key to see what it is worth:
+
+- **Ctrl+D** reads the item off the screen and shows what it sells for, right beside its description.
+  Press it again to see the offers for it on the
+  [official trade site](https://www.pathofexile.com/trade2), with the search already filled in.
+- **Ctrl+G** shows what currency costs on the Currency Exchange, with a searchable table of
+  everything sold there.
+
+The prices come from [poe2scout](https://poe2scout.com).
 
 ## Installing it
 
@@ -36,6 +43,8 @@ tools that build the installer, not in the app.
 
 | In game | What happens |
 | --- | --- |
+| **Ctrl+D** over an item | Its value, beside its description. Moving the cursor away closes it |
+| **Ctrl+D** again | Your browser opens the trade site with the offers for this item, cheapest first |
 | **Ctrl+G** over an item | Small price card next to the cursor. Clicks still go to the game |
 | **Ctrl+G** again | Full table with that item and its stack size filled in |
 | **Ctrl+G** over nothing | Full table, ready to search |
@@ -44,17 +53,66 @@ tools that build the installer, not in the app.
 In the table, just type to search every category. Up/Down picks an item, Enter jumps to the
 quantity box, and the bottom bar shows what that many are worth in each currency.
 
-You can keep Ctrl held and tap G over several items in a row.
+You can keep Ctrl held and tap D or G over several items in a row.
 
 ### What you need
 
 - Windows 10 or 11, with the game set to **Windowed Fullscreen** or Windowed. Nothing can be drawn
-  over exclusive Fullscreen.
+  over exclusive Fullscreen, and no picture can be taken of it.
 - The English game client. Items are recognised by their English names.
+- For Ctrl+D, a game window at least 900 pixels high. Smaller ones work too, but now and then a
+  letter is misread.
 - If the game runs as administrator, this app has to as well. Windows blocks key presses sent to
   programs with more rights.
 
 ## What the numbers mean
+
+### Any item (Ctrl+D)
+
+| Item | What the panel shows |
+| --- | --- |
+| Unique | What the cheapest one costs now, and what it cost on each day of the last week |
+| Unidentified unique | Every unique it can be, with its price |
+| Currency and everything else on the Currency Exchange | Its price there |
+| Rare and magic items, plain bases, gems, waystones | No price, because no list has one. Press **Ctrl+D** again for the offers |
+
+**The price of a unique is that of the single cheapest one, whatever its rolls.** Read it as "at
+least": one with high rolls can be worth many times as much. poe2scout looks about once a day, counts
+only offers that can be bought at once, and leaves out corrupted items unless they are jewels.
+
+No two rare items are alike. For those, the trade site is asked for items of the same kind that are
+nearly as good (at least 80 %) in most of the things people pay for, such as life, resistances or
+damage. The panel lists them, and you can change all of it on the site. Take those offers as a rough
+guide, because a rare item can be worth much more than the sum of its parts.
+
+If the trade site calls a search too complex, sign in there. It allows bigger searches then.
+
+### Live offers in the panel (off by default)
+
+The settings, at the top right of the price table, have a switch called **Live offers in the item
+panel**. With it on, the app searches the trade site by itself. The panel then shows the newest
+offers for any item, and as its value the middle one of the five cheapest.
+
+It is off because GGG's [rules for tools](https://www.pathofexile.com/developer/docs) don't allow it:
+
+> It is against our Terms of Use (section 7i) to reverse-engineer endpoints outside of this
+> documentation.
+
+> Introducing features against these guidelines or our Terms of Use can result in account termination
+> for you as well as your users.
+
+The documentation has no way to search for offers in Path of Exile 2, and GGG takes no applications
+for access at the moment. Well-known price checkers such as Exiled Exchange 2 search the site in the
+same way, but that is no permission. One player who used it
+[reported a ban](https://www.pathofexile.com/forum/view-thread/3777565), without an explanation from
+GGG. **Turn it on only if you accept that risk for your account.**
+
+The site also allows only so many searches in a few minutes, probably counted together with those in
+your browser. A look-up takes one to four of them. The app keeps count, leaves out the less important
+ones when they run low, and says so if you have to wait. Looking at the same item again within five
+minutes costs nothing.
+
+### Currency (Ctrl+G)
 
 A price is the **average of the trades completed during one past hour**, weighted by volume. It is
 not the best offer available right now.
@@ -69,13 +127,9 @@ not the best offer available right now.
   expensive. The site always measures in Exalted Orbs, so for items priced in Divines its
   percentage differs from this one.
 
-Only things sold on the Currency Exchange have a price here. Unique, rare and other gear needs a
-search on the trade site, which [Exiled Exchange 2](https://github.com/Kvan7/Exiled-Exchange-2)
-does well.
-
 ## Settings
 
-The hotkey, league and currency are set in the app. Everything is stored in
+The hotkeys, league, currency and live offers are set in the app. Everything is stored in
 `%APPDATA%\PoE2 Price Overlay\settings.json`, which has two more options. Quit the app before
 editing it.
 
@@ -88,13 +142,23 @@ editing it.
 
 ## How it reads an item
 
-The game copies the hovered item's text when it gets Ctrl+C. On your key press, the app sends that
-once, reads the clipboard, and puts your own text back. An image or file you had copied is replaced,
-as it would be by pressing Ctrl+C yourself. It never reads the game's memory or changes its files,
-and sends nothing to the game's servers.
+**Ctrl+D** takes one picture of the game's window and reads the item's description in it, like a
+person would. That happens on your PC, and the picture is never saved or sent anywhere. The trade site
+gets the item's name or properties as a search, but only if you open it or switched live offers on.
 
-Grinding Gear Games does not approve individual tools. This is the same method the established
-price checkers use, but the risk of using any third-party tool is yours.
+There is one picture per key press and none without. GGG's
+[rules for tools](https://www.pathofexile.com/developer/docs) demand that: "Reading from the screen
+or clipboard may only be performed once per manual key press." This is why the panel doesn't open by
+itself when you hover something.
+
+**Ctrl+G** uses the game's own copy function. The game puts the hovered item's text on the clipboard
+when it gets Ctrl+C. The app sends that once, reads the clipboard, and puts your own text back. An
+image or file you had copied is replaced, as it would be by pressing Ctrl+C yourself.
+
+The app never touches the game's memory or its files.
+
+GGG permits programs that run independently of the game and keep to its rules, but it doesn't
+encourage them. The risk of using a third-party tool is yours.
 
 ## Development
 
@@ -105,30 +169,46 @@ npm test         # unit tests
 npm run dist     # build the Windows installer into dist/
 ```
 
-`node test/mock-api.js` serves made-up prices on port 8787. Set `POE2_OVERLAY_API` to its address to
-work without the real service.
+`node test/mock-api.js` serves made-up prices on port 8787, and `node test/mock-trade.js` a small
+trade site on port 8788. Set `POE2_OVERLAY_API` and `POE2_OVERLAY_TRADE` to their addresses to work
+without the real ones.
 
 ```
 src/main/      Electron main process
-  main.js          decides what a hotkey press means, and connects the rest
-  game-window.js   finds the game window and follows its focus
-  item-grabber.js  gets the hovered item through the clipboard
-  prices.js        downloads prices, at most once per hour of new data, and caches them
-  overlay.js       the transparent window: hidden, card or table
+  main.js            decides what a hotkey press means, and connects the rest
+  game-window.js     finds the game window, follows its focus and takes the picture
+  item-check.js      Ctrl+D: from the picture to the panel, and on to the browser
+  tooltip-reader.js  runs the reader in a thread of its own
+  item-grabber.js    Ctrl+G: gets the hovered item through the clipboard
+  prices.js          downloads prices whenever poe2scout has new ones, and caches them
+  overlay.js         the transparent window: hidden, card, panel or table
   settings.js
-src/renderer/  the page inside that window
-src/shared/    logic without Electron, covered by the unit tests
+src/reader/    from a picture of the game to the lines of an item's description
+src/trade/     from those lines to an item, its value and a search on the trade site
+src/renderer/  the page inside the overlay's window
+src/shared/    logic used on both sides
+assets/        among others the letter reader (reader.bin) and all item names (names.json)
+dev/           how those two were made
 ```
 
-Prices are only downloaded from the main process. poe2scout's API does not allow requests from
-other web pages, and this keeps the page itself without any network access except for item icons.
+The reader finds the frame around the item's name, splits what is below it into lines, and reads each
+line with a small neural network made for the game's font. Windows' own text recognition and general
+ones stumble over that font, whose digits look like small capitals. What it read is then matched with
+the names of all items and modifiers, which corrects single misread letters.
+
+The app learns the names of new currency and uniques from poe2scout. New bases and modifiers, which
+come with big patches, need a new `names.json`: see `dev/names/README.md`.
+
+All requests are made by the main process. The two services don't allow them from other web pages,
+and this keeps the page itself without any network access except for item icons.
 
 ## Credits
 
-- [poe2scout](https://github.com/poe2scout/poe2scout) for the data
+- [poe2scout](https://github.com/poe2scout/poe2scout) for the prices
 - [Exiled Exchange 2](https://github.com/Kvan7/Exiled-Exchange-2), whose key order and timing for
-  copying items this app follows
+  copying items this app follows, whose lists of names it uses (MIT, see `assets/names-license.txt`),
+  and whose code shows how the trade site is asked
 - [electron-overlay-window](https://github.com/SnosMe/electron-overlay-window) and
   [uiohook-napi](https://github.com/SnosMe/uiohook-napi)
 
-Not affiliated with or endorsed by Grinding Gear Games.
+This product isn't affiliated with or endorsed by Grinding Gear Games in any way.

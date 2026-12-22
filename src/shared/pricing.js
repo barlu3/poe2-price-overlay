@@ -141,12 +141,13 @@ export function findItem(items, parsed) {
   return null;
 }
 
-/** Explains a failed lookup. Gear is the common case and deserves better than "not found". */
-export function explainMissing(parsed, dataset) {
-  if (parsed.rarity === 'Unique') return 'Uniques are not sold on the Currency Exchange. Check the trade site for this one.';
-  if (['Normal', 'Magic', 'Rare'].includes(parsed.rarity)) {
-    return 'Gear is not sold on the Currency Exchange. Check the trade site for this one.';
-  }
+/**
+ * Explains a failed lookup. Gear is the common case and deserves better than "not found".
+ * @param checkKey  the key that looks up any item, as shown to the player
+ */
+export function explainMissing(parsed, dataset, checkKey) {
+  const kind = { Unique: 'Uniques are', Normal: 'Gear is', Magic: 'Gear is', Rare: 'Gear is' }[parsed.rarity];
+  if (kind) return `${kind} not sold on the Currency Exchange. Hover the item and press ${checkKey} to look it up.`;
   if (dataset.failed.length) return `No price found, but ${dataset.failed.join(', ')} could not be loaded just now.`;
   return `No exchange trades recorded for this item in ${dataset.league.value}.`;
 }

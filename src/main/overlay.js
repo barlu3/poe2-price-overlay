@@ -2,6 +2,8 @@
 //
 //   hidden  not on screen at all, so it can't cost frames or swallow clicks
 //   card    small price card by the cursor. The game keeps focus and clicks pass through
+//   check   value and offers for one item, beside its tooltip in the game. Otherwise like the card
+//   opening the check, while the browser opens. Takes focus, but clicks still pass through
 //   table   the full price table. Takes focus, and a click beside it closes it instead of
 //           reaching the game, where it could move the character or grab an item
 
@@ -13,17 +15,21 @@ import { BrowserWindow, screen } from 'electron';
 const PRELOAD = fileURLToPath(new URL('../preload/preload.cjs', import.meta.url));
 const PAGE = fileURLToPath(new URL('../renderer/index.html', import.meta.url));
 
-// The card belongs to the item under the cursor, so it goes away once the cursor leaves.
-const CARD_LEASH = 48;
-const CARD_CHECK = 50;
+// Card and check belong to the item under the cursor, so they go away once the cursor leaves.
+const LEASH = 48;
+const LEASH_CHECK = 50;
 
-/** Emits "focus" and "blur" with the window, and "modifierUp" when Ctrl, Shift or Alt is released in it. */
+/**
+ * Emits "focus" and "blur" with the window, "modifierUp" when Ctrl, Shift or Alt is released in
+ * it, and "checkClosed" when the check goes away.
+ */
 export class Overlay extends EventEmitter {
   mode = 'hidden';
   /** The game item the card is showing, or null. */
   cardItem = null;
 
-  #cardTimer;
+  #leash;
+  #view = { mode: 'hidden' };
 
   constructor() {
     super();
@@ -45,7 +51,7 @@ export class Overlay extends EventEmitter {
     this.window.on('blur', () => {
       this.emit('blur');
       // Switching to another window means the player is done here. Leave their new focus alone.
-      if (this.mode === 'table') this.hide();
+      if (this.takesFocus) this.hide();
     });
 
     this.window.webContents.on('before-input-event', (_event, { type, key }) => {
@@ -62,17 +68,54 @@ export class Overlay extends EventEmitter {
     return this.window.isFocused();
   }
 
+  /** Whether what is shown needs the focus, which is up to the caller to get. */
+  get takesFocus() {
+    return this.mode === 'table' || this.mode === 'opening';
+  }
+
   send(channel, payload) {
     this.window.webContents.send(channel, payload);
   }
 
+  /** Whether the cursor is no longer on the item that it was on at that point. */
+  hasLeft(point) {
+    const now = screen.getCursorScreenPoint();
+    return Math.hypot(now.x - point.x, now.y - point.y) > LEASH;
+  }
+
   showCard(bounds, item, cursor) {
-    this.#place(bounds);
-    this.mode = 'card';
+    this.#float('card', bounds, cursor, { item });
     this.cardItem = item;
-    this.send('view', {
-      mode: 'card',
-      item,
+  }
+
+  /**
+   * @param box    the item's tooltip in the game, relative to the bounds, or null if there is none
+   * @param check  what to show, see ../renderer/check.js
+   */
+  showCheck(bounds, cursor, box, check) {
+    this.#float('check', bounds, cursor, { box, check });
+  }
+
+  /** Shows more about the same item, unless the check has been closed. */
+  updateCheck(check) {
+    if (this.mode === 'check') this.#sendView({ ...this.#view, check });
+  }
+
+  /** Keeps the check where it is until the browser takes the focus. */
+  showOpening() {
+    clearInterval(this.#leash);
+    this.mode = 'opening';
+    this.#sendView({ ...this.#view, isOpening: true });
+  }
+
+  /** Shows something beside the cursor, without taking anything away from the game. */
+  #float(mode, bounds, cursor, content) {
+    this.#leaveItem();
+    this.#place(bounds);
+    this.mode = mode;
+    this.#sendView({
+      mode,
+      ...content,
       at: { x: cursor.x - bounds.x, y: cursor.y - bounds.y },
       // Sent along because the page may hear about the window's new size only after this.
       area: { width: bounds.width, height: bounds.height },
@@ -81,19 +124,15 @@ export class Overlay extends EventEmitter {
     this.window.showInactive();
     this.window.setAlwaysOnTop(true, 'screen-saver');
 
-    clearInterval(this.#cardTimer);
-    this.#cardTimer = setInterval(() => {
-      const now = screen.getCursorScreenPoint();
-      if (Math.hypot(now.x - cursor.x, now.y - cursor.y) > CARD_LEASH) this.hide();
-    }, CARD_CHECK);
+    this.#leash = setInterval(() => this.hasLeft(cursor) && this.hide(), LEASH_CHECK);
   }
 
   /** @param item the game item to select in the table, or null to start with an empty search */
   showTable(bounds, item) {
-    this.#leaveCard();
+    this.#leaveItem();
     this.#place(bounds);
     this.mode = 'table';
-    this.send('view', { mode: 'table', item });
+    this.#sendView({ mode: 'table', item });
     this.window.setIgnoreMouseEvents(false);
     this.window.show();
     this.window.setAlwaysOnTop(true, 'screen-saver');
@@ -102,20 +141,26 @@ export class Overlay extends EventEmitter {
 
   async hide() {
     if (this.mode === 'hidden') return;
-    this.#leaveCard();
+    this.#leaveItem();
     this.mode = 'hidden';
     this.window.setIgnoreMouseEvents(true);
     // Windows shows a window's last frame until it paints a new one. Paint an empty one before
     // hiding, or the next card would open with a flash of this content.
-    this.send('view', { mode: 'hidden' });
+    this.#sendView({ mode: 'hidden' });
     await Promise.race([new Promise((resolve) => this.once('blank', resolve)), sleep(150)]);
     if (this.mode !== 'hidden') return; // opened again in the meantime
     this.window.hide();
   }
 
-  #leaveCard() {
-    clearInterval(this.#cardTimer);
+  #leaveItem() {
+    clearInterval(this.#leash);
     this.cardItem = null;
+    if (this.mode === 'check') this.emit('checkClosed');
+  }
+
+  #sendView(view) {
+    this.#view = view;
+    this.send('view', view);
   }
 
   #place(bounds) {

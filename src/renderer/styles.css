@@ -36,7 +36,8 @@ body {
 }
 
 body:not([data-mode='table']) :is(#panel, #backdrop),
-body:not([data-mode='card']) #card {
+body:not([data-mode='card']) #card,
+body:not([data-mode='check']) #check {
   display: none;
 }
 
@@ -262,6 +263,21 @@ input {
 
 #settings #version {
   margin-bottom: 0;
+}
+
+/* The check box behind a switch. Still a real one, so the keyboard and screen readers know it. */
+.setting input[type='checkbox'] {
+  appearance: none;
+  width: 2.4rem;
+  height: 1.35rem;
+  border: 1px solid #52525b;
+  border-radius: 1rem;
+  background: radial-gradient(circle at center, var(--muted) 0.42rem, transparent 0.45rem) 0 0 / 1.3rem 100% no-repeat var(--surface);
+}
+
+.setting input[type='checkbox']:checked {
+  border-color: var(--accent);
+  background: radial-gradient(circle at center, #fff 0.42rem, transparent 0.45rem) 100% 0 / 1.3rem 100% no-repeat #2b6ea6;
 }
 
 #units {
@@ -588,6 +604,148 @@ footer {
 }
 
 #card .hint {
+  font-size: 0.85em;
+}
+
+/* ---- Value of one item ----
+   Stands right beside the item's tooltip in the game, so it looks like a part of it: black, with
+   a thin frame, and the name in the colour of the item's rarity. */
+
+#check {
+  --frame: #5d4b30;
+  --name: #d6d3d1;
+  position: fixed;
+  width: 18.5rem;
+  padding-bottom: 0.6rem;
+  border: 1px solid var(--frame);
+  outline: 1px solid #000;
+  background: rgb(10 9 8 / 95%);
+}
+
+#check[data-rarity='magic'] {
+  --name: #a5a5ff;
+}
+#check[data-rarity='rare'] {
+  --name: #fff96b;
+}
+#check[data-rarity='unique'] {
+  --name: #ff8a2a;
+}
+#check[data-rarity='currency'] {
+  --name: #ffedc2;
+}
+#check[data-rarity='gem'] {
+  --name: #7df0e4;
+}
+
+#check .title {
+  padding: 0.5rem 0.9rem 0.55rem;
+  border-bottom: 1px solid var(--frame);
+  background: linear-gradient(#231c12, #0f0c08);
+  color: var(--name);
+  font-family: 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
+  font-variant-caps: small-caps;
+  text-align: center;
+  line-height: 1.2;
+}
+
+#check h1 {
+  font-size: 1.2em;
+  font-weight: 400;
+}
+
+#check :is(.value, .note, .problem, .source, section) {
+  margin: 0.55rem 0.9rem 0;
+}
+
+#check .value {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.7rem;
+  font-size: 1.6em;
+  line-height: 1.2;
+}
+
+#check .value .trend {
+  margin-left: auto;
+  font-size: 0.625em;
+}
+
+#check :is(.about, .note, .when, .currency, .source) {
+  color: var(--muted);
+}
+
+#check .about {
+  font-size: 0.75em;
+}
+
+#check :is(.when, .price-tag) {
+  flex: none;
+}
+
+#check .value + .note {
+  margin-top: 0.15rem;
+}
+
+#check .note .price-tag {
+  color: var(--text);
+}
+
+#check .problem {
+  margin-top: 0.7rem;
+  color: var(--warn);
+}
+
+#check section {
+  padding-top: 0.5rem;
+  border-top: 1px solid #2f281d;
+}
+
+#check .title + section {
+  padding-top: 0.1rem;
+  border-top: 0;
+}
+
+#check h2 {
+  color: #b8a27a;
+  font-size: 0.85em;
+  font-weight: 600;
+}
+
+#check :is(ol, ul) {
+  padding: 0;
+  list-style: none;
+}
+
+#check ol li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-top: 0.25rem;
+}
+
+#check .again {
+  margin: 0.6rem 0.9rem 0;
+  padding-top: 0.55rem;
+  border-top: 1px solid #2f281d;
+}
+
+#check kbd {
+  padding: 0.05rem 0.35rem;
+  border: 1px solid #52525b;
+  border-radius: 0.25rem;
+  background: var(--raised);
+  font: inherit;
+  font-size: 0.9em;
+}
+
+#check .basis {
+  font-size: 0.9em;
+}
+
+#check .source {
+  margin-top: 0.4rem;
   font-size: 0.85em;
 }
 
