@@ -5,22 +5,32 @@ Currency Exchange. Prices come from [poe2scout](https://poe2scout.com).
 
 ## Installing it
 
-You need a Windows PC with [Node.js](https://nodejs.org) 22.12 or newer.
+1. Sign in to GitHub and open this repository's **Actions** tab.
+2. Click the newest **Build the Windows installer** run that has a green check mark.
+3. Under **Artifacts**, click `PoE2-Price-Overlay-Setup.exe`, then run the file you downloaded.
+
+It installs for your Windows user only, needs no admin rights, and can be removed from Windows' list
+of installed apps. Windows will probably warn about an unknown publisher, because the program is not
+signed with a paid certificate. **More info**, then **Run anyway** continues.
+
+GitHub builds a new installer whenever the app changes, and keeps each one for 14 days. After that,
+open **Build the Windows installer** on the Actions tab and click **Run workflow** for a new one.
+
+The app sits in the tray next to the clock. It does not start with Windows by itself.
+
+### Running it from the source code
+
+This needs [Node.js](https://nodejs.org) 22.12 or newer.
 
 1. On the repository's page, click **Code**, then **Download ZIP**, and unzip it. Cloning it works
    too.
 2. Open the unzipped folder in File Explorer, click its address bar, type `cmd` and press Enter.
    PowerShell blocks `npm` on many PCs, which is why this uses the Command Prompt.
-3. Run `npm install`, then `npm start`. The price table opens after a few seconds.
+3. Run `npm install`, then `npm start`. The price table opens after a few seconds, and the app runs
+   for as long as the Command Prompt stays open.
 
-Started this way, the app runs for as long as the Command Prompt stays open. To get a normal program
-with a desktop shortcut, run `npm run dist` once. A few minutes later, run
-`dist\PoE2-Price-Overlay-Setup.exe`. It installs for your Windows user only, needs no admin rights,
-and can be removed from Windows' list of installed apps.
-
-npm reports a few vulnerabilities. They are in the tools that build the installer, not in the app.
-
-The app sits in the tray next to the clock. It does not start with Windows by itself.
+`npm run dist` builds the installer into `dist\`. npm reports a few vulnerabilities. They are in the
+tools that build the installer, not in the app.
 
 ## Using it
 

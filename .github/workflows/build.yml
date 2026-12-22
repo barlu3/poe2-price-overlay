@@ -1,0 +1,38 @@
+# Builds the Windows installer on GitHub's own Windows machine. To get it, open the newest run on
+# the Actions tab and click the .exe under Artifacts.
+name: Build the Windows installer
+
+on:
+  push:
+    branches: [main]
+    # Only what ends up in the installer, so that other changes don't use up build minutes.
+    paths: [src/**, assets/**, package*.json, .github/workflows/build.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run dist
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/PoE2-Price-Overlay-Setup.exe
+          archive: false # offer the .exe itself instead of a zip around it
+          if-no-files-found: error
+          # A private repository on GitHub's free plan has room for about five installers.
+          retention-days: 14
