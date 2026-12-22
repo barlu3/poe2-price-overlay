@@ -48,7 +48,73 @@ test('only asks again once the next hour should be published', async (t) => {
   assert.equal(api.requests.length, first);
   clock.time += 3 * MINUTE; // 15:13
   await service.refreshIfStale();
-  assert.equal(api.requests.length, first * 2);
+  assert.ok(api.requests.length > first);
+});
+
+test('loads what the cheapest offer for each unique cost, day by day', async (t) => {
+  const { service } = await setup(t);
+  await service.start();
+  const { items, rates } = service.dataset.uniques;
+  assert.equal(items.length, 5);
+  const helmet = items.find(({ name }) => name === "Atziri's Disdain");
+  assert.deepEqual([helmet.type, helmet.price, helmet.offers, helmet.history.length], ['Gold Circlet', 1.5, 8972, 7]);
+  assert.equal(helmet.history[0], null, 'nobody looked today');
+  assert.equal(new Date(helmet.history[1].from).toISOString(), '2026-12-21T00:00:00.000Z');
+  assert.deepEqual(rates.map(({ key, history }) => [key, history.length]), [['divine', 7], ['chaos', 7], ['exalted', 7]]);
+});
+
+test('asks for uniques less often, as their prices change once a day', async (t) => {
+  const { service, api, clock } = await setup(t);
+  const asked = () => api.requests.filter(({ path: route }) => route.includes('/Uniques/')).length;
+  await service.start();
+  assert.equal(asked(), 2);
+  const { uniques } = service.dataset;
+  clock.time += 5 * 60 * MINUTE;
+  await service.refresh();
+  assert.equal(asked(), 2);
+  assert.equal(service.dataset.uniques, uniques);
+  clock.time += 61 * MINUTE;
+  await service.refresh();
+  assert.equal(asked(), 4);
+  await service.setLeague('Standard');
+  assert.equal(asked(), 6, 'another league has other prices');
+});
+
+test('uniques that fail to load cost nothing else', async (t) => {
+  const { service, api, clock } = await setup(t);
+  api.control.failUniques = true;
+  await service.start();
+  assert.equal(service.dataset.uniques, null);
+  assert.equal(service.dataset.items.length, 18);
+  assert.deepEqual([service.dataset.failed, service.status.error], [[], null]);
+
+  api.control.failUniques = false;
+  clock.time += MINUTE;
+  await service.refreshIfStale();
+  assert.equal(service.dataset.uniques.items.length, 5);
+
+  api.control.failUniques = true;
+  clock.time += 7 * 60 * MINUTE;
+  await service.refreshIfStale();
+  assert.equal(service.dataset.uniques.items.length, 5, 'old ones are better than none');
+});
+
+test('waits longer before each new try while something keeps failing', async (t) => {
+  const { service, api, clock } = await setup(t);
+  api.control.failCategory = 'ritual';
+  await service.start();
+  const waits = [];
+  let minutes = 0;
+  while (waits.length < 8) {
+    clock.time += MINUTE;
+    minutes++;
+    const before = api.requests.length;
+    await service.refreshIfStale();
+    if (api.requests.length === before) continue;
+    waits.push(minutes);
+    minutes = 0;
+  }
+  assert.deepEqual(waits, [1, 2, 4, 8, 16, 32, 60, 60]);
 });
 
 test('late data is not hammered', async (t) => {

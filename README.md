@@ -2,10 +2,13 @@
 
 Hover an item in Path of Exile 2 and press a key to see what it is worth:
 
-- **Ctrl+D** shows the value of any item and the newest offers for it, right beside its description.
-  They come from the [official trade site](https://www.pathofexile.com/trade2).
+- **Ctrl+D** reads the item off the screen and shows what it sells for, right beside its description.
+  Press it again to see the offers for it on the
+  [official trade site](https://www.pathofexile.com/trade2), with the search already filled in.
 - **Ctrl+G** shows what currency costs on the Currency Exchange, with a searchable table of
-  everything sold there. Those prices come from [poe2scout](https://poe2scout.com).
+  everything sold there.
+
+The prices come from [poe2scout](https://poe2scout.com).
 
 ## Installing it
 
@@ -40,7 +43,8 @@ tools that build the installer, not in the app.
 
 | In game | What happens |
 | --- | --- |
-| **Ctrl+D** over an item | Its value and the newest offers, beside its description. Moving the cursor away closes it |
+| **Ctrl+D** over an item | Its value, beside its description. Moving the cursor away closes it |
+| **Ctrl+D** again | Your browser opens the trade site with the offers for this item, cheapest first |
 | **Ctrl+G** over an item | Small price card next to the cursor. Clicks still go to the game |
 | **Ctrl+G** again | Full table with that item and its stack size filled in |
 | **Ctrl+G** over nothing | Full table, ready to search |
@@ -65,21 +69,48 @@ You can keep Ctrl held and tap D or G over several items in a row.
 
 ### Any item (Ctrl+D)
 
-The value is the **middle one of the five cheapest offers** on the trade site, counting only those
-that can be bought at once. Below it are the newest offers and how old they are. Both are what
-sellers ask for. The site doesn't show what buyers really paid.
+| Item | What the panel shows |
+| --- | --- |
+| Unique | What the cheapest one costs now, and what it cost on each day of the last week |
+| Unidentified unique | Every unique it can be, with its price |
+| Currency and everything else on the Currency Exchange | Its price there |
+| Rare and magic items, plain bases, gems, waystones | No price, because no list has one. Press **Ctrl+D** again for the offers |
 
-- Uniques, gems, waystones and plain bases are compared with the same item.
-- No two rare items are alike. They are compared with items of the same kind that are nearly as good
-  (at least 80 %) in most of the things people pay for, such as life, resistances or damage. The
-  panel lists them. **Take this value as a rough estimate**: a rare item can be worth much more than
-  the sum of its parts.
-- Currency and everything else sold on the Currency Exchange shows its price from there instead.
+**The price of a unique is that of the single cheapest one, whatever its rolls.** Read it as "at
+least": one with high rolls can be worth many times as much. poe2scout looks about once a day, counts
+only offers that can be bought at once, and leaves out corrupted items unless they are jewels.
 
-The trade site allows each player only so many searches in a few minutes, and this app uses the same
-allowance as the site in your browser. A look-up takes one to four searches. The app counts them,
-leaves out the less important ones when they run low, and says so if you have to wait. Looking at
-the same item again within five minutes costs nothing.
+No two rare items are alike. For those, the trade site is asked for items of the same kind that are
+nearly as good (at least 80 %) in most of the things people pay for, such as life, resistances or
+damage. The panel lists them, and you can change all of it on the site. Take those offers as a rough
+guide, because a rare item can be worth much more than the sum of its parts.
+
+If the trade site calls a search too complex, sign in there. It allows bigger searches then.
+
+### Live offers in the panel (off by default)
+
+The settings, at the top right of the price table, have a switch called **Live offers in the item
+panel**. With it on, the app searches the trade site by itself. The panel then shows the newest
+offers for any item, and as its value the middle one of the five cheapest.
+
+It is off because GGG's [rules for tools](https://www.pathofexile.com/developer/docs) don't allow it:
+
+> It is against our Terms of Use (section 7i) to reverse-engineer endpoints outside of this
+> documentation.
+
+> Introducing features against these guidelines or our Terms of Use can result in account termination
+> for you as well as your users.
+
+The documentation has no way to search for offers in Path of Exile 2, and GGG takes no applications
+for access at the moment. Well-known price checkers such as Exiled Exchange 2 search the site in the
+same way, but that is no permission. One player who used it
+[reported a ban](https://www.pathofexile.com/forum/view-thread/3777565), without an explanation from
+GGG. **Turn it on only if you accept that risk for your account.**
+
+The site also allows only so many searches in a few minutes, probably counted together with those in
+your browser. A look-up takes one to four of them. The app keeps count, leaves out the less important
+ones when they run low, and says so if you have to wait. Looking at the same item again within five
+minutes costs nothing.
 
 ### Currency (Ctrl+G)
 
@@ -98,7 +129,7 @@ not the best offer available right now.
 
 ## Settings
 
-The hotkeys, league and currency are set in the app. Everything is stored in
+The hotkeys, league, currency and live offers are set in the app. Everything is stored in
 `%APPDATA%\PoE2 Price Overlay\settings.json`, which has two more options. Quit the app before
 editing it.
 
@@ -112,8 +143,8 @@ editing it.
 ## How it reads an item
 
 **Ctrl+D** takes one picture of the game's window and reads the item's description in it, like a
-person would. That happens on your PC. The picture is never saved or sent anywhere. Only the search
-goes to the trade site: the item's name, or its properties.
+person would. That happens on your PC, and the picture is never saved or sent anywhere. The trade site
+gets the item's name or properties as a search, but only if you open it or switched live offers on.
 
 There is one picture per key press and none without. GGG's
 [rules for tools](https://www.pathofexile.com/developer/docs) demand that: "Reading from the screen
@@ -126,9 +157,8 @@ image or file you had copied is replaced, as it would be by pressing Ctrl+C your
 
 The app never touches the game's memory or its files.
 
-Grinding Gear Games does not approve individual tools, and doesn't document the trade site's
-addresses for other programs. The established price checkers use the same ones, but the risk of
-using any third-party tool is yours.
+GGG permits programs that run independently of the game and keep to its rules, but it doesn't
+encourage them. The risk of using a third-party tool is yours.
 
 ## Development
 
@@ -147,32 +177,38 @@ without the real ones.
 src/main/      Electron main process
   main.js            decides what a hotkey press means, and connects the rest
   game-window.js     finds the game window, follows its focus and takes the picture
-  item-check.js      Ctrl+D: from the picture to the panel
+  item-check.js      Ctrl+D: from the picture to the panel, and on to the browser
   tooltip-reader.js  runs the reader in a thread of its own
   item-grabber.js    Ctrl+G: gets the hovered item through the clipboard
-  prices.js          downloads exchange prices, at most once per hour of new data, and caches them
+  prices.js          downloads prices whenever poe2scout has new ones, and caches them
   overlay.js         the transparent window: hidden, card, panel or table
   settings.js
 src/reader/    from a picture of the game to the lines of an item's description
-src/trade/     from those lines to an item, a search on the trade site and a value
+src/trade/     from those lines to an item, its value and a search on the trade site
 src/renderer/  the page inside the overlay's window
 src/shared/    logic used on both sides
-dev/           how the letter reader was trained
+assets/        among others the letter reader (reader.bin) and all item names (names.json)
+dev/           how those two were made
 ```
 
 The reader finds the frame around the item's name, splits what is below it into lines, and reads each
-line with a small neural network made for the game's font (`assets/reader.bin`). Windows' own text
-recognition and general ones stumble over that font, whose digits look like small capitals.
+line with a small neural network made for the game's font. Windows' own text recognition and general
+ones stumble over that font, whose digits look like small capitals. What it read is then matched with
+the names of all items and modifiers, which corrects single misread letters.
+
+The app learns the names of new currency and uniques from poe2scout. New bases and modifiers, which
+come with big patches, need a new `names.json`: see `dev/names/README.md`.
 
 All requests are made by the main process. The two services don't allow them from other web pages,
 and this keeps the page itself without any network access except for item icons.
 
 ## Credits
 
-- [poe2scout](https://github.com/poe2scout/poe2scout) for the exchange prices
+- [poe2scout](https://github.com/poe2scout/poe2scout) for the prices
 - [Exiled Exchange 2](https://github.com/Kvan7/Exiled-Exchange-2), whose key order and timing for
-  copying items this app follows, and whose code shows how the trade site is asked
+  copying items this app follows, whose lists of names it uses (MIT, see `assets/names-license.txt`),
+  and whose code shows how the trade site is asked
 - [electron-overlay-window](https://github.com/SnosMe/electron-overlay-window) and
   [uiohook-napi](https://github.com/SnosMe/uiohook-napi)
 
-Not affiliated with or endorsed by Grinding Gear Games.
+This product isn't affiliated with or endorsed by Grinding Gear Games in any way.

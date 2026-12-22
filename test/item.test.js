@@ -3,9 +3,8 @@ import test from 'node:test';
 import { readItem } from '../src/trade/item.js';
 import { Lexicon, distance, template } from '../src/trade/lexicon.js';
 import * as items from './items.js';
-import { tradeLists } from './mock-trade.js';
 
-const lexicon = new Lexicon(tradeLists);
+const lexicon = new Lexicon(items.names);
 const read = (lines) => readItem(lines, lexicon);
 const mods = (item, source) => item.mods.filter((mod) => mod.source === source).map(({ text, values }) => [text, ...values]);
 
@@ -64,7 +63,7 @@ test('reads currency, gems, waystones, plain and magic items', () => {
   assert.deepEqual([magic.rarity, magic.type], ['magic', 'Heavy Belt']);
 });
 
-test('a name that is nothing the trade site knows is no item', () => {
+test('something with an unknown name is no item', () => {
   const [title, ...rest] = items.currency;
   assert.equal(read([{ ...title, text: 'something else entirely' }, ...rest]), null);
   assert.equal(read(rest), null);
@@ -72,17 +71,36 @@ test('a name that is nothing the trade site knows is no item', () => {
 
 test('an unidentified unique is known if only one has that base', () => {
   const unknown = (base) => read([{ ...items.uniqueHelmet[0], text: base }, items.uniqueHelmet[2], { ...items.uniqueHelmet[9], text: 'unidentified' }]);
-  assert.equal(unknown('heavy belt').name, 'Headhunter');
-  const helmet = unknown('gold circlet');
-  assert.equal(helmet.name, null);
-  assert.deepEqual(helmet.candidates, ["Atziri's Disdain", 'Crown of the Pale King']);
+  assert.equal(unknown('gold circlet').name, "Atziri's Disdain");
+  const ring = unknown('gold ring');
+  assert.deepEqual([ring.type, ring.name, ring.unidentified], ['Gold Ring', null, true]);
+  assert.deepEqual(ring.candidates, ['Andvarius', 'Perandus Seal', "Ventor's Gamble"]);
+});
+
+test('takes the base of a unique from the tooltip, as many exist on several', () => {
+  const helmet = read(items.uniqueHelmet.map((line) => ({ ...line, text: { "atziri's disdain": 'ab aeterno', 'gold circlet': 'runemastered grand cuisses' }[line.text] ?? line.text })));
+  assert.deepEqual([helmet.name, helmet.type], ['Ab Aeterno', 'Runemastered Grand Cuisses']);
+});
+
+test('learns names that came after the list was made', () => {
+  const young = new Lexicon(items.names);
+  const title = (text) => [{ ...items.currency[0], text }];
+  assert.equal(readItem(title('orb of the newest league'), young), null);
+  assert.equal(young.findUnique("someone's new ring", 'gold ring'), null);
+  young.learn({ types: ['Orb of the Newest League', 'Divine Orb'], uniques: [{ name: "Someone's New Ring", type: 'Gold Ring' }, { name: 'Andvarius', type: 'Some Other Base' }] });
+  assert.equal(readItem(title('orb of the newest league'), young).type, 'Orb of the Newest League');
+  assert.deepEqual(young.findUnique("someone's new ring", 'gold ring'), [{ name: "Someone's New Ring", type: 'Gold Ring' }]);
+  assert.equal(young.findUnique('andvarius', 'gold ring')[0].type, 'Gold Ring', 'what the list says stays');
 });
 
 test('forgives misread letters', () => {
   assert.equal(lexicon.findStat('+58 to maxirnum mana').text, '# to maximum Mana');
   assert.equal(lexicon.findUnique("atzir's disdaln", 'gold circlet')[0].name, "Atziri's Disdain");
+  // "Ring" alone would be an exact match, but is another item.
   assert.equal(lexicon.findTypeInside('superior rvby ring').type, 'Ruby Ring');
-  // Hardly a letter is right, but the base has only two uniques.
+  // There is a "Runeforged Imperial Greathelm" too.
+  assert.equal(lexicon.findTypeInside('reinforced imperial greathelm').type, 'Imperial Greathelm');
+  // Hardly a letter is right, but only one unique has that base.
   assert.equal(lexicon.findUnique('atjins oisdain', 'gold circlet')[0].name, "Atziri's Disdain");
   assert.equal(lexicon.findUnique('atjins oisdain', 'nothing known'), null);
 });
@@ -99,11 +117,11 @@ test('knows a label with a misread letter in it', () => {
 });
 
 test('never guesses numbers', () => {
-  assert.equal(lexicon.findType('waystone (tier 15)'), null);
+  assert.equal(lexicon.findType('waystone (tier 17)'), null);
   assert.equal(lexicon.findType('waystone (tier 16)').type, 'Waystone (Tier 16)');
-  // "3 additional Arrows" is part of the text of that modifier, 2 would be another one.
-  assert.ok(lexicon.findStat('bow attacks fire 3 additional arrows'));
-  assert.equal(lexicon.findStat('bow attacks fire 2 additional arrows'), null);
+  // "2 additional" is part of the text of that modifier, 3 would be another one.
+  assert.deepEqual(lexicon.findStat('10% chance for spell skills to fire 2 additional projectiles').values, [10]);
+  assert.equal(lexicon.findStat('10% chance for spell skills to fire 3 additional projectiles'), null);
   assert.deepEqual(template('+1o(8-l2)% to X').numbers, [10]);
 });
 

@@ -6,80 +6,6 @@ import { pathToFileURL } from 'node:url';
 
 const MINUTE = 60_000;
 
-const ITEMS = [
-  {
-    id: 'accessory',
-    label: 'Accessories',
-    entries: [
-      { type: 'Ruby Ring' },
-      { type: 'Heavy Belt' },
-      { name: 'Headhunter', type: 'Heavy Belt', text: 'Headhunter Heavy Belt', flags: { unique: true } },
-    ],
-  },
-  {
-    id: 'armour',
-    label: 'Armour',
-    entries: [
-      { type: 'Gold Circlet' },
-      { type: 'Expert Steeltoe Boots' },
-      { name: "Atziri's Disdain", type: 'Gold Circlet', text: "Atziri's Disdain Gold Circlet", flags: { unique: true } },
-      { name: 'Crown of the Pale King', type: 'Gold Circlet', text: 'Crown of the Pale King Gold Circlet', flags: { unique: true } },
-    ],
-  },
-  { id: 'weapon', label: 'Weapons', entries: [{ type: 'Zealot Bow' }] },
-  { id: 'gem', label: 'Skill Gems', entries: [{ type: 'Herald of Thunder' }] },
-  { id: 'map', label: 'Endgame Items', entries: [{ type: 'Waystone (Tier 16)' }] },
-  { id: 'currency', label: 'Currency', entries: [{ type: "Gemcutter's Prism" }, { type: 'Exalted Orb' }] },
-];
-
-const EXPLICIT = {
-  stat_1: '# to maximum Life',
-  stat_2: '# to maximum Mana',
-  stat_3: '#% to Fire Resistance',
-  stat_4: '#% to Cold Resistance',
-  stat_5: '#% to Chaos Resistance',
-  stat_6: '#% to all Elemental Resistances',
-  stat_7: '#% increased Movement Speed',
-  stat_8: '#% increased Rarity of Items found',
-  stat_9: '# to Evasion Rating',
-  stat_10: 'Adds # to # Physical Damage',
-  stat_11: 'Adds # to # Physical Damage to Attacks',
-  stat_12: 'Adds # to # Lightning damage to Attacks',
-  stat_13: '# to Strength',
-  stat_14: '#% increased Physical Damage',
-  stat_15: '#% of Damage taken bypasses Energy Shield',
-  stat_16: 'Gain #% of Maximum Life as Extra Maximum Energy Shield',
-  stat_17: 'Bow Attacks fire 3 additional Arrows',
-  stat_18: '#% increased Light Radius',
-  stat_19: 'Enemies in your Presence are Slowed by #% while you are on Low Life',
-  stat_20: '# to Level of all Projectile Skills',
-};
-const PSEUDO = {
-  pseudo_total_elemental_resistance: '+#% total Elemental Resistance',
-  pseudo_total_chaos_resistance: '+#% total to Chaos Resistance',
-  pseudo_total_life: '+# total maximum Life',
-  pseudo_total_mana: '+# total maximum Mana',
-  pseudo_increased_movement_speed: '#% increased Movement Speed',
-};
-const list = (type, stats) => ({ id: type, label: type, entries: Object.entries(stats).map(([id, text]) => ({ id: `${type}.${id}`, text, type })) });
-const STATS = [list('pseudo', PSEUDO), list('explicit', EXPLICIT), list('implicit', { stat_3: '#% to Fire Resistance' })];
-
-const CURRENCIES = [
-  {
-    id: 'Currency',
-    label: 'Currency',
-    entries: [
-      { id: 'exalted', text: 'Exalted Orb', image: '/gen/image/x.png' },
-      { id: 'divine', text: 'Divine Orb', image: '/gen/image/d.png' },
-      { id: 'chaos', text: 'Chaos Orb', image: '/gen/image/c.png' },
-      { id: 'annul', text: 'Orb of Annulment', image: '/gen/image/a.png' },
-    ],
-  },
-];
-
-/** The site's lists, in the form the app keeps them. */
-export const tradeLists = { items: ITEMS, stats: STATS, currencies: CURRENCIES };
-
 /**
  * @param offers  (query) => [{ amount, currency, minutes }], what a search finds, in any order
  * @returns { url, requests, close, limit, state }: set "limit" to refuse everything with that wait
@@ -94,7 +20,7 @@ export async function startMockTrade({ port = 0, offers = someOffers } = {}) {
     let body = '';
     for await (const chunk of request) body += chunk;
     const url = new URL(request.url, 'http://mock');
-    const sent = { method: request.method, path: url.pathname, headers: request.headers, body: body ? JSON.parse(body) : null };
+    const sent = { method: request.method, path: url.pathname, query: url.searchParams, headers: request.headers, body: body ? JSON.parse(body) : null };
     mock.requests.push(sent);
 
     const send = (status, answer, headers = {}) => {
@@ -104,14 +30,20 @@ export async function startMockTrade({ port = 0, offers = someOffers } = {}) {
     if (mock.limit) return send(429, { error: { code: 3, message: 'Rate limit exceeded' } }, { 'Retry-After': String(mock.limit) });
     const limits = { 'X-Rate-Limit-Rules': 'Ip', 'X-Rate-Limit-Ip': '100:10:60', 'X-Rate-Limit-Ip-State': mock.state };
 
-    const data = { '/api/trade2/data/items': ITEMS, '/api/trade2/data/stats': STATS, '/api/trade2/data/static': CURRENCIES }[url.pathname];
-    if (data) return send(200, { result: data });
+    // What a browser gets that opens a search.
+    if (url.pathname.startsWith('/trade2/search/poe2/')) {
+      response.writeHead(200, { 'Content-Type': 'text/html' });
+      return response.end(`<title>Mock trade site</title><h1>Mock trade site</h1><pre></pre><script>document.querySelector('pre').textContent = JSON.stringify(JSON.parse(new URLSearchParams(location.search).get('q')), null, 2)</script>`);
+    }
 
     if (url.pathname.startsWith('/api/trade2/search/poe2/') && request.method === 'POST') {
-      const { query, sort } = sent.body;
-      const entries = offers(query).map((offer) => ({ ...offer, id: `${Math.random().toString(16).slice(2)}` }));
+      const { query } = sent.body;
+      const isToday = query.filters.trade_filters.filters.indexed?.option === '1day';
       const worth = ({ amount, currency }) => amount * ({ divine: 300, chaos: 7 }[currency] ?? 1);
-      entries.sort(sort.indexed ? (a, b) => a.minutes - b.minutes : (a, b) => worth(a) - worth(b));
+      const entries = offers(query)
+        .filter(({ minutes }) => !isToday || minutes < 24 * 60)
+        .map((offer) => ({ ...offer, id: Math.random().toString(16).slice(2) }))
+        .sort((a, b) => worth(a) - worth(b));
       for (const entry of entries) listings.set(entry.id, entry);
       const id = `q${found.size + 1}`;
       found.set(id, entries);

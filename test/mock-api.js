@@ -34,6 +34,19 @@ const CATALOGUE = {
   ]],
 };
 
+// [name, base, price in exalted, offers, change over the price history]
+const UNIQUES = {
+  accessory: [
+    ['Headhunter', 'Heavy Belt', 70_000, 255, 0.25],
+    ['Mageblood', 'Utility Belt', 98_000, 2883, 0.1],
+    ["Someone's New Ring", 'Ring', 12, 4, 0], // one the app's own list of names doesn't have
+  ],
+  armour: [
+    ["Atziri's Disdain", 'Gold Circlet', 1.5, 8972, -0.4, { lastTradedStepsAgo: 1 }],
+    ['Crown of the Pale King', 'Gold Circlet', 420, 41, 0.3],
+  ],
+};
+
 const LEAGUES = [
   { value: 'Test League', shortName: 'test', current: true },
   { value: 'HC Test League', shortName: 'testhc', current: true },
@@ -50,7 +63,7 @@ const iconFor = (name) => icon(name.replace(/^(Omen of|Orb of|Uncut) /, '')[0], 
 export function startMockApi({ port = 0, now = Date.now } = {}) {
   const requests = [];
   // Tests flip these to rehearse failures.
-  const control = { failCategory: null, status: null, scale: 1, epochOffset: 0 };
+  const control = { failCategory: null, failUniques: false, status: null, scale: 1, epochOffset: 0 };
 
   const item = ([name, apiId, price, traded, change, extra = {}], category, index, steps, stepHours) => {
     const step = stepHours * HOUR;
@@ -77,6 +90,10 @@ export function startMockApi({ port = 0, now = Date.now } = {}) {
       CurrentQuantity: traded,
     };
   };
+  const unique = ([name, base, price, offers, change, extra], category, index, steps, stepHours) => {
+    const { PriceLogs, CurrentPrice, CurrentQuantity, IconUrl } = item([name, null, price, offers, change, extra], category, index, steps, stepHours);
+    return { UniqueItemId: index, ItemId: 5000 + index, IconUrl, Text: `${name} ${base}`, Name: name, CategoryApiId: category, ItemMetadata: {}, Type: base, IsChanceable: false, PriceLogs, CurrentPrice, CurrentQuantity };
+  };
   const reference = (name) => {
     const [text, apiId, price] = CATALOGUE.currency[1].find((entry) => entry[0] === name);
     return { ApiId: apiId, BaseItemTypeId: `Metadata/Items/${apiId}`, Text: text, IconUrl: iconFor(text), RelativePrice: apiId === 'exalted' ? 1 : price };
@@ -99,14 +116,15 @@ export function startMockApi({ port = 0, now = Date.now } = {}) {
 
     if (rest === 'Items/Categories') {
       const CurrencyCategories = Object.entries(CATALOGUE).map(([id, [label]], i) => ({ CurrencyCategoryId: i, ApiId: id, Label: label, Icon: iconFor(label) }));
-      return { UniqueCategories: [], CurrencyCategories: empty ? [] : CurrencyCategories };
+      const UniqueCategories = Object.keys(UNIQUES).map((id, i) => ({ UniqueCategoryId: i, ApiId: id, Label: id, Icon: null }));
+      return { UniqueCategories: empty ? [] : UniqueCategories, CurrencyCategories: empty ? [] : CurrencyCategories };
     }
     if (rest === 'ReferenceCurrencies') return ['Exalted Orb', 'Chaos Orb', 'Divine Orb'].map(reference);
     if (rest === 'ExchangeSnapshot') {
       if (empty) return { status: 404, body: 'No data for given league.' };
       return { Epoch: (Math.floor(now() / HOUR) - 1 + control.epochOffset) * 3600, Volume: 1, MarketCap: 1, BaseCurrencyApiId: 'exalted' };
     }
-    if (rest === 'Currencies/ByCategory') {
+    if (rest === 'Currencies/ByCategory' || rest === 'Uniques/ByCategory') {
       const number = (key, fallback) => Number(url.searchParams.get(key) ?? fallback);
       const [page, perPage] = [number('page', 1), number('perPage', 25)];
       if (perPage < 1 || perPage > 250) return { status: 400, body: 'PerPage must be between 1 and 250.' };
@@ -114,8 +132,9 @@ export function startMockApi({ port = 0, now = Date.now } = {}) {
       if (![7, 8].includes(steps)) return { status: 400, body: 'DataPoints must be 7 or 8.' };
       if (![1, 2, 3, 4, 6, 8, 12, 24].includes(stepHours)) return { status: 400, body: 'FrequencyHours must be one of 1, 2, 3, 4, 6, 8, 12, or 24.' };
       const category = url.searchParams.get('category');
-      if (category === control.failCategory) return { status: 503, body: 'down' };
-      const all = CATALOGUE[category][1].map((entry, i) => item(entry, category, i, steps, stepHours)).sort((a, b) => b.CurrentPrice - a.CurrentPrice);
+      if (category === control.failCategory || (control.failUniques && rest.startsWith('Uniques'))) return { status: 503, body: 'down' };
+      const [entries, make] = rest === 'Uniques/ByCategory' ? [UNIQUES[category], unique] : [CATALOGUE[category][1], item];
+      const all = entries.map((entry, i) => make(entry, category, i, steps, stepHours)).sort((a, b) => b.CurrentPrice - a.CurrentPrice);
       return { CurrentPage: page, Pages: Math.ceil(all.length / perPage), Total: all.length, Items: all.slice((page - 1) * perPage, page * perPage) };
     }
     return { status: 404, body: 'Not found' };

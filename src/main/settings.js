@@ -6,6 +6,8 @@ import { hotkeyProblem } from '../shared/hotkey.js';
 const DEFAULTS = {
   hotkey: 'Ctrl+G', // exchange prices
   checkHotkey: 'Ctrl+D', // value of one item. The key other price checkers use as well
+  // Whether the app searches the trade site itself. GGG's rules don't allow it, see trade/site.js.
+  offersInPanel: false,
   // null follows whichever league poe2scout treats as the main one, so a new league needs no setup.
   league: null,
   // Currency that small prices are shown in. Large ones always switch to Divines.
@@ -20,6 +22,7 @@ const isText = (value) => typeof value === 'string' && value.length > 0;
 const VALID = {
   hotkey: (value) => hotkeyProblem(value) === null,
   checkHotkey: (value) => hotkeyProblem(value) === null,
+  offersInPanel: (value) => typeof value === 'boolean',
   league: (value) => value === null || isText(value),
   reference: isText,
   gameWindowTitle: isText,

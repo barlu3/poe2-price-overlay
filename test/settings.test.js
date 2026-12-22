@@ -33,6 +33,14 @@ test('one bad value does not reset the rest', (t) => {
   assert.equal(settings.get('reference'), 'chaos');
 });
 
+test('the app only searches the trade site itself if the player said so', (t) => {
+  const file = tempFile(t, '{"offersInPanel":"yes"}');
+  const settings = new Settings(file);
+  assert.equal(settings.get('offersInPanel'), false);
+  settings.set('offersInPanel', true);
+  assert.equal(new Settings(file).get('offersInPanel'), true);
+});
+
 test('an unreadable file falls back to defaults', (t) => {
   for (const content of ['{oops', 'null', '']) assert.equal(new Settings(tempFile(t, content)).get('hotkey'), 'Ctrl+G');
 });

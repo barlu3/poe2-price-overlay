@@ -1,6 +1,6 @@
 // The page inside the overlay window: the price table and everything around it.
-// The two things shown beside an item are in card.js (exchange price) and check.js (value and
-// offers on the trade site). Messages to and from the main process go through `bridge`.
+// The two things shown beside an item are in card.js (exchange price) and check.js (value of any
+// item). Messages to and from the main process go through `bridge`.
 
 import { displayHotkey, hotkeyFromEvent, hotkeyProblem } from '../shared/hotkey.js';
 import { explainMissing, findItem, formatPrice, formatRate, quote, searchItems } from '../shared/pricing.js';
@@ -129,7 +129,8 @@ function renderHeader() {
     for (const button of document.querySelectorAll('.hotkey')) button.textContent = displayHotkey(settings[button.id]);
     $('hotkey-help').textContent = 'Click one to change it. They work while the game is focused.';
   }
-  $('version').textContent = `Version ${settings.version}`;
+  $('offers-in-panel').checked = settings.offersInPanel;
+  $('version').textContent = `Version ${settings.version}. Not affiliated with or endorsed by Grinding Gear Games in any way.`;
 }
 
 function renderNotices() {
@@ -369,6 +370,7 @@ $('backdrop').addEventListener('mousedown', () => bridge.send('close'));
 $('close').addEventListener('click', () => bridge.send('close'));
 $('quit').addEventListener('click', () => bridge.send('quit'));
 $('show-log').addEventListener('click', () => bridge.send('showLog'));
+$('offers-in-panel').addEventListener('change', ({ target }) => bridge.send('setOffersInPanel', target.checked));
 
 document.addEventListener('keydown', (event) => {
   if (view.mode !== 'table') return;

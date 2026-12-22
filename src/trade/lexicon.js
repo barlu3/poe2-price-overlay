@@ -1,4 +1,4 @@
-// The item names and modifiers the trade site knows, and a search that forgives reading errors.
+// The item names and modifiers that exist, and a search among them that forgives reading errors.
 //
 // A misread letter is harmless: "Fire Resistapce" can only be one thing. A misread number is not,
 // because every number is plausible. So letters may differ from the known text, numbers are never
@@ -6,6 +6,11 @@
 
 // Letters that may be wrong, as a share of the text.
 const TOLERANCE = 0.16;
+
+// The names of equipment have no more words than this.
+const LONGEST_TYPE = 5;
+// How many more letters have to fit to make up for a wrong one.
+const LETTERS_PER_ERROR = 3;
 
 // "58", "+58", "1.45", and "36(30-39)" as the game writes it while Alt is held
 const NUMBER = /([+-]?\d+(?:\.\d+)?)(?:\(-?[\d.]+(?:-|–)-?[\d.]+\))?/g;
@@ -21,30 +26,41 @@ export const plain = (text) =>
     .trim();
 
 export class Lexicon {
-  #uniques = new Map(); // name -> [{ name, type }], as a few uniques exist on several bases
-  #types = new Map();
+  #uniques = new Map(); // name -> [{ name, type }], as many uniques exist on several bases
+  #types = new Map(); // name -> { type, isGem }
   #stats = new Map(); // text with # for numbers -> [{ literals, stats: [{ id, kind }] }]
+  #totals = new Map();
+
+  /** @param names  the content of assets/names.json */
+  constructor({ types, gems, uniques, stats }) {
+    for (const type of types) this.#types.set(plain(type), { type, isGem: false });
+    for (const type of gems) this.#types.set(plain(type), { type, isGem: true });
+    for (const [name, bases] of Object.entries(uniques)) this.#uniques.set(plain(name), bases.map((type) => ({ name, type })));
+    for (const [text, ids] of Object.entries(stats)) {
+      const { key, numbers } = template(text);
+      const forms = this.#stats.get(key) ?? this.#stats.set(key, []).get(key);
+      const found = ids.map((id) => ({ id, kind: id.split('.')[0] }));
+      const same = forms.find((form) => String(form.literals) === String(numbers));
+      if (same) same.stats.push(...found);
+      else forms.push({ text, literals: numbers, stats: found });
+      const total = found.find(({ kind }) => kind === 'pseudo');
+      if (total) this.#totals.set(text.replace('+#', '#'), total.id);
+    }
+  }
 
   /**
-   * @param items  "result" of the trade site's item list: [{ id, entries: [{ name?, type, flags? }] }]
-   * @param stats  "result" of its modifier list: [{ id, entries: [{ id, text, type }] }]
+   * Adds names from another source that are not in the file, such as those of a new league.
+   * @param types    ["Divine Orb"]
+   * @param uniques  [{ name, type }]
    */
-  constructor({ items, stats }) {
-    for (const { id: group, entries } of items) {
-      for (const { name, type, disc } of entries) {
-        if (name) push(this.#uniques, plain(name), { name, type, group, disc });
-        else if (!this.#types.has(plain(type))) this.#types.set(plain(type), { type, group, disc });
-      }
-    }
-    for (const { entries } of stats) {
-      for (const { id, text, type: kind } of entries) {
-        const { key, numbers } = template(text);
-        const forms = this.#stats.get(key) ?? this.#stats.set(key, []).get(key);
-        const same = forms.find((form) => String(form.literals) === String(numbers));
-        if (same) same.stats.push({ id, kind });
-        else forms.push({ text, literals: numbers, stats: [{ id, kind }] });
-      }
-    }
+  learn({ types, uniques }) {
+    for (const type of types) if (!this.#types.has(plain(type))) this.#types.set(plain(type), { type, isGem: false });
+    for (const { name, type } of uniques) if (!this.#uniques.has(plain(name))) this.#uniques.set(plain(name), [{ name, type }]);
+  }
+
+  /** The id of one of the totals the trade site can add up, such as "# total maximum Life". */
+  findTotal(text) {
+    return this.#totals.get(text) ?? null;
   }
 
   /**
@@ -65,7 +81,7 @@ export class Lexicon {
     return [...this.#uniques.values()].flat().filter((unique) => unique.type === type);
   }
 
-  /** @returns { type, group } of the item type with this name, or null */
+  /** @returns { type, isGem } of the item type with this name, or null */
   findType(text) {
     return this.#closestType(plain(text ?? ''))?.value ?? null;
   }
@@ -80,22 +96,19 @@ export class Lexicon {
   /** The item type inside a magic item's name, such as "Ruby Ring" in "Flaming Ruby Ring of the Lynx". */
   findTypeInside(text) {
     const words = plain(text).split(' ');
-    for (let size = words.length; size > 0; size--) {
-      for (let from = 0; from + size <= words.length; from++) {
-        const found = this.#types.get(words.slice(from, from + size).join(' '));
-        if (found) return found;
-      }
-    }
-    // Nothing fits exactly, so allow reading errors.
     let best = null;
-    for (let size = Math.min(words.length, 5); size > 0; size--) {
+    for (let size = 1; size <= Math.min(words.length, LONGEST_TYPE); size++) {
       for (let from = 0; from + size <= words.length; from++) {
-        const found = this.#closestType(words.slice(from, from + size).join(' '));
-        if (found && (!best || found.errors < best.errors)) best = found;
+        const part = words.slice(from, from + size).join(' ');
+        const found = this.#closestType(part);
+        if (!found) continue;
+        // The more letters fit, the better. "Ring" is an item as well, but not the one in "Rvby Ring".
+        // Yet "Reinforced Imperial Greathelm" is no misread "Runeforged Imperial Greathelm".
+        const score = part.length - found.errors * LETTERS_PER_ERROR;
+        if (!best || score > best.score) best = { score, type: found.value };
       }
-      if (best) return best.value;
     }
-    return null;
+    return best?.type ?? null;
   }
 
   /**
@@ -147,11 +160,6 @@ function tellApart(text) {
     .replace(/(?<=[\d.+(-])[il](?![a-z])/g, '1')
     .replace(/(?<=[a-z])0|0(?=[a-z]{2})/g, 'o')
     .replace(/(?<=[a-z])1(?=[a-z ]|$)/g, 'l');
-}
-
-function push(map, key, value) {
-  if (map.has(key)) map.get(key).push(value);
-  else map.set(key, [value]);
 }
 
 /** The entry whose key is nearest to a text, unless even that one is too different. */

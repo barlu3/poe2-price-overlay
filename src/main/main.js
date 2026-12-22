@@ -7,15 +7,18 @@
 //   over nothing             full table, ready to search
 //   while the table is open  back to the game
 //
-// The second one looks the item under the cursor up on the trade site (see item-check.js).
+// The second one is for any item (see item-check.js):
+//
+//   over an item             panel with its value beside its tooltip
+//   over the same item again its offers on the trade site, in the browser
 //
 //   GameWindow   is the game focused, where is it, and what does it show?
 //   ItemGrabber  which item is under the cursor? (first hotkey, through the clipboard)
 //   ItemCheck    what is the item under the cursor worth? (second hotkey, from a picture)
-//   PriceService what does everything on the exchange cost?
+//   PriceService what do uniques and everything on the exchange cost?
 //   Overlay      the window that shows it (page in ../renderer)
 
-import { appendFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -36,6 +39,7 @@ const API = process.env.POE2_OVERLAY_API ?? 'https://api.poe2scout.com';
 const TRADE = process.env.POE2_OVERLAY_TRADE ?? 'https://www.pathofexile.com';
 const SITE = 'https://poe2scout.com';
 const TRAY_ICON = fileURLToPath(new URL('../../assets/tray.png', import.meta.url));
+const NAMES = new URL('../../assets/names.json', import.meta.url);
 
 // Copying normally takes a frame or two. After this long there is probably nothing under the
 // cursor, so open the table instead of making the player wait out the full timeout.
@@ -75,8 +79,19 @@ function start() {
     cacheDir: userData,
     league: settings.get('league'),
   });
-  const trade = new TradeSite({ fetch: net.fetch, base: TRADE, userAgent: userAgent(''), cacheDir: userData });
-  const itemCheck = new ItemCheck({ game, overlay, prices, settings, log, reader: new TooltipReader(), check: new PriceCheck(trade) });
+  const itemCheck = new ItemCheck({
+    game,
+    overlay,
+    prices,
+    settings,
+    log,
+    reader: new TooltipReader(),
+    check: new PriceCheck({
+      names: JSON.parse(readFileSync(NAMES, 'utf8')),
+      site: new TradeSite({ fetch: net.fetch, base: TRADE }),
+      base: TRADE,
+    }),
+  });
 
   // ---- Hotkeys ------------------------------------------------------------------------------
 
@@ -105,8 +120,16 @@ function start() {
   const checkTaps = new TapFilter();
   async function onCheckHotkey() {
     const tap = checkTaps.trigger();
-    if (tap && (await tap) && game.hasFocus) itemCheck.start();
+    if (tap && (await tap) && game.hasFocus) itemCheck.press(screen.getCursorScreenPoint());
   }
+
+  itemCheck.on('open', (page) => {
+    // The browser gets the keyboard in a moment. Still held down, the hotkey would be the browser's
+    // ("bookmark this page"), and the game would never hear that Ctrl came up again.
+    const { mods, key } = parseHotkey(settings.get('checkHotkey'));
+    for (const name of [key, ...mods]) grabber.toggleKey(name, 'up');
+    shell.openExternal(page).catch((error) => log(`can't open the browser: ${error.message}`));
+  });
 
   async function onHotkey() {
     const tap = taps.trigger();
@@ -212,6 +235,7 @@ function start() {
     overlay.send('settings', {
       hotkey: settings.get('hotkey'),
       checkHotkey: settings.get('checkHotkey'),
+      offersInPanel: settings.get('offersInPanel'),
       reference: settings.get('reference'),
       version: app.getVersion(),
       gameFound: game.isFound,
@@ -233,6 +257,10 @@ function start() {
     quit: () => app.quit(),
     setReference(id) {
       settings.set('reference', id);
+      sendSettings();
+    },
+    setOffersInPanel(on) {
+      settings.set('offersInPanel', on);
       sendSettings();
     },
     setLeague(league) {

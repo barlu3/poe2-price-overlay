@@ -36,7 +36,7 @@ const LOCAL_ATTACK = /^(adds # to # (physical|fire|cold|lightning|chaos) damage|
 
 /**
  * @param item       from readItem()
- * @param findTotal  gives the id of one of the site's totals by its text, or undefined
+ * @param findTotal  gives the id of one of the site's totals by its text, or null
  * @returns { kind, query, compared, needed }. "kind" says how good the comparison is: the "same"
  *          item or only a "similar" one. "compared" lists in words what similar items are
  *          compared by, and "needed" is how many of those they must have
@@ -54,7 +54,7 @@ export function buildSearch(item, findTotal) {
   const same = () => ({ kind: 'same', query, compared: [], needed: 0 });
 
   if (item.rarity === 'gem') {
-    query.type = choice(item.type, item);
+    query.type = item.type;
     if (properties.level) set('misc', 'gem_level', { min: properties.level });
     if (properties.quality) set('type', 'quality', { min: properties.quality });
     return same();
@@ -63,7 +63,7 @@ export function buildSearch(item, findTotal) {
   set('misc', 'corrupted', { option: String(Boolean(item.corrupted)) });
 
   if (item.rarity === 'unique') {
-    if (item.name) query.name = choice(item.name, item);
+    if (item.name) query.name = item.name;
     else set('type', 'rarity', { option: 'unique' });
     query.type = item.type;
     if (item.unidentified) set('misc', 'identified', { option: 'false' });
@@ -179,6 +179,3 @@ function equipment(item, set) {
   if (properties.spirit) want('spirit', properties.spirit, 'spirit');
   return wanted;
 }
-
-/** A few names exist twice, and the site tells them apart with an extra word. */
-const choice = (option, { disc }) => (disc ? { option, discriminator: disc } : option);

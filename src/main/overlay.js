@@ -71,6 +71,12 @@ export class Overlay extends EventEmitter {
     this.window.webContents.send(channel, payload);
   }
 
+  /** Whether the cursor is no longer on the item that it was on at that point. */
+  hasLeft(point) {
+    const now = screen.getCursorScreenPoint();
+    return Math.hypot(now.x - point.x, now.y - point.y) > LEASH;
+  }
+
   showCard(bounds, item, cursor) {
     this.#float('card', bounds, cursor, { item });
     this.cardItem = item;
@@ -105,10 +111,7 @@ export class Overlay extends EventEmitter {
     this.window.showInactive();
     this.window.setAlwaysOnTop(true, 'screen-saver');
 
-    this.#leash = setInterval(() => {
-      const now = screen.getCursorScreenPoint();
-      if (Math.hypot(now.x - cursor.x, now.y - cursor.y) > LEASH) this.hide();
-    }, LEASH_CHECK);
+    this.#leash = setInterval(() => this.hasLeft(cursor) && this.hide(), LEASH_CHECK);
   }
 
   /** @param item the game item to select in the table, or null to start with an empty search */

@@ -1,7 +1,7 @@
 // Turns the lines of a tooltip into an item: what it is called, what kind it is, what it can do.
 //
-// Everything is checked against the trade site's own lists (see lexicon.js). A line that is not
-// on them, like the flavour text of a unique, is left out rather than guessed at.
+// Everything is checked against the names that exist (see lexicon.js). A line that is not among
+// them, like the flavour text of a unique, is left out rather than guessed at.
 
 import { distance, plain } from './lexicon.js';
 
@@ -74,7 +74,7 @@ const FLAGS = { corrupted: 'corrupted', 'twice corrupted': 'corrupted', mirrored
 /**
  * @param lines    from readTooltip(): [{ text, colour, inFrame, startsSection }]
  * @param lexicon  the names and modifiers to check them against
- * @returns the item, or null if it is not one the trade site knows:
+ * @returns the item, or null if there is none with such a name:
  *   { rarity, name, type, category, properties: { quality: 20, ... }, corrupted, unidentified, ...,
  *     mods: [{ text, stats, values, source }], unread: [text] }
  *   The source of a modifier is "implicit" (comes with the kind of item), "added" (a rune or
@@ -96,12 +96,11 @@ function readTitle(item, [first, second], lexicon) {
     // An unidentified unique only shows its base. Some bases belong to a single unique.
     const found = second ? lexicon.findUnique(first, second) : lexicon.uniquesOf(lexicon.findType(first)?.type);
     if (!found?.length) return false;
-    // A few uniques exist on more than one base.
-    const type = lexicon.findType(second ?? first)?.type;
-    const unique = found.find((one) => one.type === type) ?? found[0];
-    Object.assign(item, { type: unique.type, group: unique.group, disc: unique.disc });
-    if (second || found.length === 1) item.name = unique.name;
-    else item.candidates = found.map(({ name }) => name);
+    // Many uniques exist on more than one base, so it is the tooltip that knows this one's.
+    item.type = lexicon.findType(second ?? first)?.type ?? found[0].type;
+    const names = [...new Set(found.map(({ name }) => name))];
+    if (names.length === 1) item.name = names[0];
+    else item.candidates = names;
     return true;
   }
 
@@ -111,9 +110,9 @@ function readTitle(item, [first, second], lexicon) {
   if (isNamed) item.name = first.replace(/\b(?<!')[a-z]/g, (letter) => letter.toUpperCase());
   // Rare equipment is compared by its kind and modifiers, so that works without the exact base.
   if (!found) return isNamed && item.category !== null;
-  Object.assign(item, { type: found.type, group: found.group, disc: found.disc });
+  item.type = found.type;
   // Gems are the only items without a frame, and their names aren't in the colour of a rarity.
-  if (found.group === 'gem') item.rarity = 'gem';
+  if (found.isGem) item.rarity = 'gem';
   return true;
 }
 
