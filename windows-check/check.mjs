@@ -12,7 +12,7 @@ const here = import.meta.dirname, setup = path.resolve(process.argv[2]), wine = 
 const shots = path.join(here, 'shots'); fs.mkdirSync(shots, { recursive: true });
 const programs = path.join(process.env.LOCALAPPDATA, 'Programs'), data = path.join(process.env.APPDATA, 'PoE2 Price Overlay');
 const EXE = 'PoE2 Price Overlay.exe', TITLE = 'PoE2 Price Overlay', PORT = Number(process.env.CHECK_PORT || 9460);
-const VK = { ctrl: 0x11, esc: 0x1b, enter: 0x0d, arrow: 0x28, f8: 0x77 };
+const VK = { ctrl: 0x11, alt: 0x12, tab: 0x09, esc: 0x1b, enter: 0x0d, arrow: 0x28, f8: 0x77 };
 // Real screenshots with an item's tooltip, from the documentation of Exiled Exchange 2 (MIT), and where the cursor is in them
 const PICTURES = { unique: ['UniqueCheck.png', 1122, 637], currency: ['CurrencyCheck.png', 944, 660], gem: ['GemCheck.png', 1290, 600] };
 const FROM = 'https://raw.githubusercontent.com/Kvan7/Exiled-Exchange-2/a025aebee21c7cda8076186806df482bba791204/docs/reference-images/';
@@ -37,7 +37,7 @@ function finish(problem) {
   process.exit(failed.length ? 1 : 0);
 }
 process.on('uncaughtException', finish); process.on('unhandledRejection', finish);
-setTimeout(() => finish(new Error('the time limit')), wine ? 175_000 : 340_000).unref();
+setTimeout(() => finish(new Error('the time limit')), wine ? 175_000 : 400_000).unref();
 async function until(what, test, ms = 15_000) {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(40)) { try { const v = await test(); if (v) return v; } catch {} }
   throw new Error(`timed out waiting for ${what}`);
@@ -246,20 +246,34 @@ await page(() => { window.opened = 0; let last = ''; new MutationObserver(() => 
 await reset(); await move(POINT.unique); await sleep(300); await tap('ctrl+d', 1800); await sleep(900); check('holding the key takes one picture and opens nothing', (await page(() => window.opened)) === 1 && (await ui()).check.includes('Atziri') && !pages().length, [await page(() => window.opened), (await ui()).check, pages().length]);
 
 part('its offers, in the browser');
-// The browser covers the game on a real machine. Under Wine there is only a program that asks for the page.
-const backToGame = async () => { if (!wine) { for (const name of ['msedge', 'chrome', 'firefox']) try { execFileSync('taskkill', ['/f', '/t', '/im', `${name}.exe`], { stdio: 'ignore' }); } catch {} await sleep(1200); } for (let n = 0; n < 4 && !gameHasFocus(); n++) { await clickAt(BESIDE); await sleep(700); } };
-mark(); await tap('ctrl+d', 45); const opened = await soon(() => pages().length === 1, 40_000), asksFor = pages()[0] && JSON.parse(pages()[0].query.get('q'));
-check('a second press opens the trade site', opened, trade.requests.map((r) => r.path)); check('with a search for exactly this item', asksFor?.query.name === "Atziri's Disdain" && asksFor.query.type === 'Gold Circlet' && asksFor.sort.price === 'asc' && decodeURIComponent(pages()[0].path).endsWith('/Test League'), [pages()[0]?.path, asksFor]);
-check('the panel is gone', await mode('hidden'), (await ui()).mode); const upTo = received().findIndex((k) => k === 'blur'), keys = received().slice(0, upTo < 0 ? undefined : upTo); check('the game saw Ctrl come up again, and no D', keys.includes('up 11') && !received().some((k) => /^down (?!11)/.test(k)), received());
-if (!wine) { check('the browser is in front', await soon(async () => /Mock trade site/.test(await ask('front')), 20_000), await ask('front')); await sleep(1500); await shot('11-browser'); }
-await backToGame(); check('the game goes on as before', gameHasFocus(), await ask('front')); mark(); await press('x'); await sleep(150); check('and Ctrl is not stuck', received().includes('down 58'), received());
-await reset(); await move(POINT.unique); await sleep(300); await tap('ctrl+d', 45); await says(SEEN); await sleep(1200); await move([POINT.unique[0] + 14, POINT.unique[1] + 8]); mark(); await tap('ctrl+d', wine ? 45 : 4000); // on Windows the keys are still held when the browser appears
-check('also if the cursor moved a little over the item', await soon(() => pages().length === 2, 20_000) && await mode('hidden'), [pages().length, (await ui()).mode]); say(`     meanwhile the game got: ${received().join(', ')}`);
-if (!wine) { check('the browser is in front again', await soon(async () => /Mock trade site/.test(await ask('front')), 20_000), await ask('front')); await sleep(800); await shot('11-browser-held'); }
-await backToGame(); mark(); await press('x'); await sleep(150); check('Ctrl is not stuck after holding the keys', received().includes('down 58'), received());
-await reset(); await page(() => { window.opened = 0; }); await move(POINT.unique); await sleep(300); await tap('ctrl+d', 45); await sleep(40); await tap('ctrl+d', 45);
-check('a quick double press goes straight there', await soon(() => pages().length === 3, 20_000) && await mode('hidden'), [pages().length, (await ui()).mode]); say(`     the panel showed up ${await page(() => window.opened)} times on the way`); await backToGame();
-check('the app itself never asked the trade site for anything', !searches().length, trade.requests.map((r) => r.path));
+if (!wine) execFileSync('reg', ['add', 'HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge', '/v', 'HideFirstRunExperience', '/t', 'REG_DWORD', '/d', '1', '/f'], { stdio: 'ignore' }); // or its welcome screen gets in the way
+await page(() => { window.again = []; new MutationObserver(() => { const now = document.querySelector('#check .again')?.innerText; if (now && now !== window.again.at(-1)) window.again.push(now); }).observe(document.querySelector('#check'), { childList: true, subtree: true }); });
+const closeBrowser = async () => { for (const name of ['msedge', 'chrome', 'firefox']) try { execFileSync('taskkill', ['/f', '/t', '/im', `${name}.exe`], { stdio: 'ignore' }); } catch {} await sleep(1200); };
+// Alt+Tab is how a player leaves the browser, and it keeps running then. Under Wine there is only a program that asks for the page.
+const backToGame = async () => { if (!wine && !gameHasFocus()) { await tap('alt+tab'); await sleep(900); } if (!wine && !gameHasFocus()) { say('     Alt+Tab did not get back to the game'); await closeBrowser(); } for (let n = 0; n < 4 && !gameHasFocus(); n++) { await clickAt(BESIDE); await sleep(700); } };
+/** Presses the key twice over the unique, the second time for that long and with the cursor moved that far. */
+async function openOffers(hold, [dx, dy] = [0, 0], pause = 1200) {
+  await reset(); await move(POINT.unique); await sleep(300); await page(() => { window.again = []; }); const before = pages().length; mark(); await tap('ctrl+d', 45); if (pause > 1000) await says(SEEN); await sleep(pause);
+  if (dx) await move([POINT.unique[0] + dx, POINT.unique[1] + dy]); const start = Date.now(); await tap('ctrl+d', hold);
+  const isAsked = await soon(() => pages().length === before + 1, 30_000), askedIn = Date.now() - start, isInFront = !wine && await soon(async () => /Mock trade site/.test(await ask('front')), 8000), inFrontIn = Date.now() - start;
+  const result = { isAsked, isInFront, isClosed: await mode('hidden', wine ? 1 : 2500), front: await ask('front'), again: await page(() => window.again.join(' | ')), game: received().filter((l) => !l.startsWith('client')).join(', ') };
+  say(`     asked after ${askedIn} ms, ${isInFront ? `in front after ${inFrontIn} ms` : `not in front but ${result.front || 'something without a title'}`}`); return result;
+}
+const isDone = (r) => r.isAsked && r.again.endsWith('Opening the trade site…') && (wine ? !r.isClosed : r.isInFront && r.isClosed), noKeys = (r) => !/down (?!11\b)/.test(r.game);
+let r = await openOffers(80); const asksFor = pages()[0] && JSON.parse(pages()[0].query.get('q')); await shot('11-browser');
+check(`a second press opens the trade site${wine ? '' : ' in front of the game'}`, isDone(r), r); check('with a search for exactly this item', asksFor?.query.name === "Atziri's Disdain" && asksFor.query.type === 'Gold Circlet' && asksFor.sort.price === 'asc' && decodeURIComponent(pages()[0].path).endsWith('/Test League'), [pages()[0]?.path, asksFor]); check('without a stray key in the game', noKeys(r), r.game);
+if (wine) check('without a browser, the game gets the focus back after a while', await mode('hidden', 13_000) && await soon(gameHasFocus), [(await ui()).mode, await ask('front')]);
+await backToGame(); check('the game goes on as before', gameHasFocus() && await mode('hidden'), await ask('front')); mark(); await press('x'); await sleep(150); check('and Ctrl is not stuck', received().includes('down 58'), received());
+for (const [what, ...how] of [['the browser is running already', 80], ['the cursor moved a little over the item', 80, [14, 8]], ['the two presses are 40 ms apart', 45, [0, 0], 40], ['the keys are held for 2.5 seconds', 2500]]) {
+  r = await openOffers(...how); if (how[0] > 1000) await shot('11-browser-held'); check(`also when ${what}`, isDone(r) && noKeys(r), r);
+  await backToGame(); check('and back', gameHasFocus() && await mode('hidden'), await ask('front')); mark(); await press('x'); await sleep(150); check('without a stuck Ctrl', received().includes('down 58'), received());
+}
+if (!wine) { // for comparison only: what happens without taking the focus first
+  await page(() => bridge.send('openDirectly', true));
+  for (const hold of [80, 80, 80, 2500]) { r = await openOffers(hold); say(`     directly, held ${hold} ms: ${JSON.stringify(r).slice(0, 700)}`); await shot(`14-directly-${hold}`); await backToGame(); }
+  await page(() => bridge.send('openDirectly', false)); await closeBrowser(); await backToGame();
+}
+check('the app itself never asked the trade site for anything', !searches().length, trade.requests.map((q) => q.path));
 
 part('other things under the cursor');
 await reset(); await move(POINT.currency); await sleep(300); await tap('ctrl+d'); check('currency shows its price on the exchange', await says(["Gemcutter's Prism", 'Stack of 15', 'Currency Exchange']), (await ui()).check); await shot('8-currency');

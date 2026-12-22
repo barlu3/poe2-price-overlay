@@ -23,6 +23,9 @@ function setUp({ under = 'Mageblood', league = 'Test League', readsFor = 0 } = {
     updateCheck(content) {
       if (overlay.mode === 'check') world.shown.push(content);
     },
+    showOpening() {
+      overlay.mode = 'opening';
+    },
     async hide() {
       const { mode } = overlay;
       overlay.mode = 'hidden';
@@ -82,10 +85,11 @@ test('a second press opens its offers, without another picture', async () => {
   await world.press(HERE);
   await world.press({ x: HERE.x + 3, y: HERE.y - 2 });
   assert.deepEqual(world.opened, ['https://trade.example/Mageblood']);
-  assert.equal(world.overlay.mode, 'hidden');
+  assert.equal(world.overlay.mode, 'opening');
   assert.equal(world.pictures, 1);
 
   // Back in the game, it starts all over.
+  await world.overlay.hide();
   await world.press(HERE);
   assert.deepEqual([world.opened.length, world.shown.length, world.overlay.mode], [1, 2, 'check']);
 });
@@ -95,14 +99,14 @@ test('a second press counts before the item has even been read', async () => {
   await world.press(HERE, 10);
   await world.press(HERE, 60);
   assert.deepEqual(world.opened, ['https://trade.example/Mageblood']);
-  assert.deepEqual([world.shown.length, world.pictures, world.overlay.mode], [0, 1, 'hidden']);
+  assert.deepEqual([world.shown.length, world.pictures, world.overlay.mode], [1, 1, 'opening']);
 });
 
 test('and also after a small move, if it is still the same item', async () => {
   const world = setUp();
   await world.press(HERE);
   await world.press(BESIDE, 60);
-  assert.deepEqual([world.opened.length, world.shown.length, world.pictures], [1, 1, 2]);
+  assert.deepEqual([world.opened.length, world.pictures, world.overlay.mode], [1, 2, 'opening']);
 });
 
 test('another item gets its own panel', async () => {

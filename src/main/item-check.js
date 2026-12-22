@@ -18,7 +18,7 @@ const TWO_FRAMES = 35;
 // tab, are more than 20 pixels wide.
 const STILL = 6;
 
-/** Emits "open" with the address of the search that the player wants to see. */
+/** Emits "open" with the address of the search that the browser should show. */
 export class ItemCheck extends EventEmitter {
   #controller = null;
   #latest = null; // { cursor, item, page, isShown, isPressedAgain }
@@ -106,10 +106,10 @@ export class ItemCheck extends EventEmitter {
       latest.item = item;
       const offersInPanel = this.settings.get('offersInPanel');
       const onStep = (step) => {
+        const isSecond = !latest.isShown && (latest.isPressedAgain || isDeepStrictEqual(item, shown));
         latest.page = step.page;
-        const isSecond = latest.isPressedAgain || isDeepStrictEqual(item, shown);
-        if (isSecond && step.page && !latest.isShown) this.#open(step.page);
-        else show({ item, league, ...step });
+        show({ item, league, ...step });
+        if (isSecond && step.page) this.#open(step.page);
       };
       await this.check.run(item, { league, dataset, offersInPanel, signal, onStep });
     } catch (error) {
@@ -122,7 +122,7 @@ export class ItemCheck extends EventEmitter {
   #open(page) {
     this.#controller.abort();
     this.#latest = null;
-    this.overlay.hide();
+    this.overlay.showOpening();
     this.emit('open', page);
   }
 }

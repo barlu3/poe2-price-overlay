@@ -13,9 +13,9 @@ export function renderCheck(root, view, { dataset }, settings) {
   root.replaceChildren(
     ...[
       item && title(item),
-      ...(traded ? onExchange(view.check, dataset, settings) : kind ? offTheExchange(view.check, dataset, settings) : []),
+      ...(traded ? onExchange(view.check, dataset, settings) : kind ? offTheExchange(view, dataset, settings) : []),
       !kind && problem && h('p', { class: 'problem' }, problem),
-      page && h('p', { class: 'again' }, h('kbd', {}, displayHotkey(settings.checkHotkey)), ' again opens the trade site'),
+      page && h('p', { class: 'again' }, ...(view.isOpening ? ['Opening the trade site…'] : [h('kbd', {}, displayHotkey(settings.checkHotkey)), ' again opens the trade site'])),
       (traded || kind) && h('p', { class: 'source' }, [sourceOf(view.check), league].filter(Boolean).join(', ')),
     ].filter(Boolean),
   );
@@ -44,7 +44,9 @@ function onExchange({ item, traded }, dataset, { reference }) {
   ];
 }
 
-function offTheExchange({ item, kind, compared, needed, seen, isSearching, total, value, offers, sample, isShort, problem }, dataset, { reference }) {
+function offTheExchange({ check, isOpening }, dataset, { reference }) {
+  const { item, kind, compared, needed, seen, total, value, offers, sample, isShort, problem } = check;
+  const isSearching = check.isSearching && !isOpening; // opening the site ends the app's own search
   const one = item.candidates ? null : seen[0];
   const headline = value ? asOffered(value, total, dataset, reference) : one && total !== 0 ? asSeen(item, one, dataset, reference) : [];
   const isUnknown = !headline.length && !item.candidates && total === undefined;

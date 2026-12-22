@@ -44,6 +44,8 @@ const NAMES = new URL('../../assets/names.json', import.meta.url);
 // Copying normally takes a frame or two. After this long there is probably nothing under the
 // cursor, so open the table instead of making the player wait out the full timeout.
 const PROBABLY_NOTHING = 200;
+// Enough for a browser that wasn't running yet, even on a slow disk.
+const BROWSER_START = 10_000;
 const MINUTE = 60_000;
 
 // Drawing on the CPU leaves the graphics card to the game. It also avoids transparent windows
@@ -123,12 +125,31 @@ function start() {
     if (tap && (await tap) && game.hasFocus) itemCheck.press(screen.getCursorScreenPoint());
   }
 
-  itemCheck.on('open', (page) => {
-    // The browser gets the keyboard in a moment. Still held down, the hotkey would be the browser's
-    // ("bookmark this page"), and the game would never hear that Ctrl came up again.
+  let isDirect = false;
+  let openings = 0;
+  itemCheck.on('open', async (page) => {
+    const number = ++openings;
+    if (isDirect) {
+      overlay.hide();
+      const { mods, key } = parseHotkey(settings.get('checkHotkey'));
+      for (const name of [key, ...mods]) grabber.toggleKey(name, 'up');
+      shell.openExternal(page);
+      return;
+    }
+    openedFromGame = true;
+    gameMissedRelease = true;
+    // Windows only lets a program bring another one to the front while it is in front itself.
+    await takeFocus('checkHotkey');
+    // Still held down, Ctrl+D would mean "bookmark this page" to the browser.
     const { mods, key } = parseHotkey(settings.get('checkHotkey'));
     for (const name of [key, ...mods]) grabber.toggleKey(name, 'up');
-    shell.openExternal(page).catch((error) => log(`can't open the browser: ${error.message}`));
+    try {
+      await shell.openExternal(page);
+      await sleep(BROWSER_START); // it takes the focus long before that, which closes the panel
+    } catch (error) {
+      log(`can't open the browser: ${error.message}`);
+    }
+    if (overlay.mode === 'opening' && number === openings) backToGame();
   });
 
   async function onHotkey() {
@@ -169,7 +190,7 @@ function start() {
     overlay.showTable(area, item);
     if (openedFromGame) {
       gameMissedRelease = true;
-      takeFocus();
+      takeFocus('hotkey');
     }
     prices.refreshIfStale();
   }
@@ -180,16 +201,17 @@ function start() {
    * the game, and then the table would be open while the typing still goes to the game. Sending a
    * key release makes this app the latest sender. The game ignores it, as that key is already up.
    * https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-setforegroundwindow
+   * @param name  the hotkey that was pressed, as in the settings
    */
-  async function takeFocus() {
-    const { key } = parseHotkey(settings.get('hotkey'));
+  async function takeFocus(name) {
+    const { key } = parseHotkey(settings.get(name));
     for (let tries = 0; tries < 10; tries++) {
       grabber.toggleKey(key, 'up');
       overlay.window.focus();
       await sleep(50);
-      if (!game.hasFocus || overlay.mode !== 'table') return;
+      if (!game.hasFocus || !overlay.takesFocus) return;
     }
-    log('Windows kept the focus on the game, so the table needs a click before typing');
+    log(`Windows kept the focus on the game, so the ${overlay.mode === 'table' ? 'table needs a click before typing' : 'browser may stay behind it'}`);
   }
 
   function backToGame() {
@@ -197,7 +219,7 @@ function start() {
     if (openedFromGame && game.isFound) game.focus();
   }
 
-  // The table takes the focus while the hotkey's Ctrl is still down. If it comes up before the
+  // The overlay takes the focus while the hotkey's Ctrl is still down. If it comes up before the
   // game has the focus again, the game would go on treating it as pressed.
   let gameMissedRelease = false;
   overlay.on('modifierUp', () => {
@@ -218,11 +240,12 @@ function start() {
     syncHotkeys();
     if (gameMissedRelease) {
       gameMissedRelease = false;
-      for (const mod of parseHotkey(settings.get('hotkey')).mods) grabber.toggleKey(mod, 'up');
+      const mods = Object.keys(hotkeys).flatMap((name) => parseHotkey(settings.get(name)).mods);
+      for (const mod of new Set(mods)) grabber.toggleKey(mod, 'up');
     }
   });
   game.on('blur', () => {
-    if (overlay.mode !== 'table') overlay.hide();
+    if (!overlay.takesFocus) overlay.hide();
     setTimeout(syncHotkeys, 50);
   });
 
@@ -245,6 +268,7 @@ function start() {
   };
 
   const requests = {
+    openDirectly: (on) => (isDirect = on),
     ready() {
       sendSettings();
       sendData();
