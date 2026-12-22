@@ -603,6 +603,25 @@ footer {
   white-space: pre-wrap;
 }
 
+/* One line per currency, with the numbers below each other */
+#card .markets {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 0.2rem 1.2rem;
+  margin: 0.2rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+#card .markets li {
+  display: contents;
+}
+
+#card .markets .when {
+  color: var(--muted);
+  text-align: right;
+}
+
 #card .hint {
   font-size: 0.85em;
 }
@@ -726,7 +745,7 @@ footer {
   padding-top: 0.25rem;
 }
 
-#check ol.compared {
+#check :is(ol.compared, ol.markets) {
   grid-template-columns: minmax(0, 1fr) auto auto;
 }
 

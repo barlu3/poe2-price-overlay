@@ -1,14 +1,21 @@
 // Pure price maths shared by the main process and the UI.
 //
-// Every price in a dataset is stored once, in the league's base currency (Exalted Orbs).
-// Showing Divines or Chaos is a division by that currency's own price, so switching the
-// display currency never needs another request.
+// An item on the exchange has a separate market for each currency it is sold for, and those disagree
+// by more than you'd think: one gem went for 199 Exalted Orbs, while others paid a whole Divine worth
+// 300 for the same gem. The game shows one market at a time, so a price in Exalted Orbs has to come
+// from the Exalted market to match (`priceIn`).
+//
+// `item.price` is something else: poe2scout's average over all markets, in the league's base currency
+// (Exalted Orbs). It is there for every item, has a history, and allows comparing and converting.
 
 /** Above this many Divines a price reads better in Divines. Same cut-off poe2scout uses. */
 const DIVINE_THRESHOLD = 1.2;
 
 /** An hour with fewer units traded than this can be moved by a single odd trade. */
 const THIN_MARKET = 10;
+
+/** From this many units on, what one market paid says more than converting the average of all. */
+const ENOUGH_TRADES = 3;
 
 /** Prices older than this get flagged. The exchange itself is only reported hourly. */
 const STALE_HOURS = 6;
@@ -41,6 +48,27 @@ export function pickUnit(basePrice, refs, preferredId) {
   const divine = refs.find((ref) => ref.id === 'divine');
   if (divine && basePrice / divine.inBase >= DIVINE_THRESHOLD) return divine;
   return preferred;
+}
+
+/**
+ * What one of the item costs in `ref`, in units of `ref`: as paid in that currency's own market if
+ * there were enough trades, or else converted from the average of all markets.
+ */
+export function priceIn(item, ref) {
+  const market = item.markets?.[ref.id];
+  if (market?.traded >= ENOUGH_TRADES) return { amount: market.price, isConverted: false };
+  return { amount: item.price / ref.inBase, isConverted: true };
+}
+
+/**
+ * The markets the item was traded in during the last hour, busiest first.
+ * `inBase` makes them comparable: it shows which currency gets you the most.
+ */
+export function marketsOf(item, refs) {
+  return refs
+    .filter((ref) => item.markets?.[ref.id])
+    .map((ref) => ({ ref, ...item.markets[ref.id], inBase: item.markets[ref.id].price * ref.inBase }))
+    .sort((a, b) => b.traded - a.traded);
 }
 
 export function formatPrice(value) {
@@ -119,12 +147,16 @@ export function priceWarning(item, asOf) {
   return null;
 }
 
-/** Everything needed to display one item: its display currency, history in that currency, and doubts. */
+/**
+ * Everything needed to display one item: its display currency, price, history in that currency, and
+ * doubts. `price` is in base currency like all others, so it can be multiplied, sorted and converted.
+ */
 export function quote(item, dataset, preferredId) {
   const unit = pickUnit(item.price ?? 0, dataset.refs, preferredId);
   const points = historyIn(item, unit, dataset.items);
   return {
     unit,
+    price: item.price == null ? null : priceIn(item, unit).amount * unit.inBase,
     points,
     change: percentChange(points),
     warning: priceWarning(item, dataset.tradesUntil ?? dataset.fetchedAt),

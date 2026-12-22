@@ -6,7 +6,7 @@ import { displayHotkey } from '../shared/hotkey.js';
 import { formatPrice, historyIn, pickUnit, quote } from '../shared/pricing.js';
 import { average, formatAge } from '../trade/estimate.js';
 import { h, icon } from './dom.js';
-import { priceTag, trend } from './parts.js';
+import { markets, priceTag, trend } from './parts.js';
 
 export function renderCheck(root, view, { dataset }, settings) {
   const { item, league, traded, kind, page, problem } = view.check;
@@ -36,11 +36,12 @@ function sourceOf({ traded, value, seen }) {
 function onExchange({ item, traded }, dataset, { reference }) {
   const details = quote(traded, dataset, reference);
   const stack = item.properties.stack?.[0] ?? 1;
-  const worth = traded.price * stack;
+  const rows = markets(traded, details.unit, dataset.refs);
   return [
-    h('div', { class: 'value' }, priceTag(traded.price, details.unit), trend(details)),
-    stack > 1 && note(`Stack of ${stack.toLocaleString('en-US')}: `, priceTag(worth, pickUnit(worth, dataset.refs, reference))),
-    note(`${traded.traded.toLocaleString('en-US')} traded in its last recorded hour`),
+    h('div', { class: 'value' }, priceTag(details.price, details.unit), trend(details)),
+    stack > 1 && note(`Stack of ${stack.toLocaleString('en-US')}: `, priceTag(details.price * stack, details.unit)),
+    !rows.length && note(`${traded.traded.toLocaleString('en-US')} traded in its last recorded hour`),
+    rows.length > 0 && listOf('Sold for, in the last hour', rows, 'markets'),
     details.warning && h('p', { class: 'problem' }, details.warning),
   ];
 }

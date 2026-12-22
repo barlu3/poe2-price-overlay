@@ -27,7 +27,7 @@ test('loads every category of the default league', async (t) => {
   assert.equal(service.status.error, null);
   assert.equal(dataset.league.value, 'Test League');
   assert.deepEqual(dataset.categories.map((c) => c.label), ['Currency', 'Ritual Omens', 'Uncut Gems']);
-  assert.equal(dataset.items.length, 18);
+  assert.equal(dataset.items.length, 19);
   assert.deepEqual(dataset.refs.map((r) => [r.id, r.short, r.inBase, r.isBase]), [['exalted', 'ex', 1, true], ['chaos', 'chaos', 8, false], ['divine', 'div', 200, false]]);
   const omen = dataset.items.find((i) => i.name === 'Omen of Light');
   assert.equal(omen.price, 2480);
@@ -37,6 +37,20 @@ test('loads every category of the default league', async (t) => {
   assert.equal(new Date(omen.history[7].from).toISOString(), '2026-12-20T18:00:00.000Z');
   assert.equal(new Date(dataset.tradesUntil).toISOString(), '2026-12-22T14:00:00.000Z', 'the 13:00-14:00 hour');
   assert.ok(api.requests.every((r) => r.userAgent === 'test-agent'));
+});
+
+test('loads what an item cost in each currency', async (t) => {
+  const { service, api } = await setup(t);
+  await service.start();
+  const markets = (name) => service.dataset.items.find((item) => item.name === name).markets;
+  assert.deepEqual(markets('Uncut Spirit Gem (Level 8)'), { exalted: { traded: 38, price: 143 }, chaos: { traded: 56, price: 1165 / 56 }, divine: { traded: 26, price: 1 } });
+  assert.deepEqual(markets('Uncut Skill Gem (Level 19)'), { exalted: { traded: 2, price: 50 } }, 'nothing was sold for Divines');
+  assert.deepEqual(markets('Omen of Light'), {});
+
+  api.control.failPairs = true;
+  await service.refresh();
+  assert.deepEqual(service.dataset.failed, ['prices per currency']);
+  assert.deepEqual(markets('Uncut Spirit Gem (Level 8)'), {});
 });
 
 test('only asks again once the next hour should be published', async (t) => {
@@ -86,7 +100,7 @@ test('uniques that fail to load cost nothing else', async (t) => {
   api.control.failUniques = true;
   await service.start();
   assert.equal(service.dataset.uniques, null);
-  assert.equal(service.dataset.items.length, 18);
+  assert.equal(service.dataset.items.length, 19);
   assert.deepEqual([service.dataset.failed, service.status.error], [[], null]);
 
   api.control.failUniques = false;
@@ -139,7 +153,7 @@ test('a failing refresh keeps the old prices and says why', async (t) => {
   await service.start();
   api.control.status = 503;
   await service.refresh();
-  assert.equal(service.dataset.items.length, 18);
+  assert.equal(service.dataset.items.length, 19);
   assert.match(service.status.error, /having problems/);
   api.control.status = 429;
   await service.refresh();
@@ -183,15 +197,15 @@ test('the last prices survive a restart, even offline', async (t) => {
   await service.start();
   const offline = create({ fetch: async () => { throw new TypeError('fetch failed'); } });
   await offline.start();
-  assert.equal(offline.dataset.items.length, 18);
+  assert.equal(offline.dataset.items.length, 19);
   await offline.refresh();
   assert.match(offline.status.error, /no connection/);
-  assert.equal(offline.dataset.items.length, 18);
+  assert.equal(offline.dataset.items.length, 19);
 
   await writeFile(path.join(cacheDir, 'prices.json'), '{"truncated');
   const recovered = create();
   await recovered.start();
-  assert.equal(recovered.dataset.items.length, 18);
+  assert.equal(recovered.dataset.items.length, 19);
   assert.ok(JSON.parse(await readFile(path.join(cacheDir, 'prices.json'), 'utf8')).dataset);
 });
 

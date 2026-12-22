@@ -141,16 +141,24 @@ you close it, and calls the result a very rough estimate.
 
 ### Currency (Ctrl+G)
 
-A price is the **average of the trades completed during one past hour**, weighted by volume. It is
-not the best offer available right now.
+The exchange has a separate market for each currency an item is sold for, and they disagree. In one
+hour, an Uncut Spirit Gem (Level 8) went for 199 Exalted Orbs, 20.7 Chaos Orbs (worth 233 Exalted) or
+0.96 Divine Orbs (worth 300). So a price in Exalted Orbs is what people paid in Exalted Orbs, and the
+card lists the other markets below it. poe2scout's own site shows one average over all of them.
 
+A price is the **average of the trades completed during one past hour**, weighted by volume. It is
+not the best offer available right now. For items with fewer than 100 trades an hour, the next hour's
+average is typically some 10% higher or lower, and single offers differ more.
+
+- Without at least three trades in a currency, its price is converted from that overall average.
 - The newest trades in it are between 10 minutes and an hour and a quarter old. The table shows up
   to what time they go.
 - The exchange's gold fee is not included.
 - An orange **!** marks a price that is old or based on very few trades. Check those in game before
   buying or selling a lot.
-- The trend covers the last two days, like on poe2scout, and is measured in the currency shown. An
-  item can hold steady in Exalted Orbs and still fall in Divines because the Divine got more
+- The trend covers the last two days, like on poe2scout. It follows the average over all currencies,
+  because there is no history of the single markets, and is measured in the currency shown. An item
+  can hold steady in Exalted Orbs and still fall in Divines because the Divine got more
   expensive. The site always measures in Exalted Orbs, so for items priced in Divines its
   percentage differs from this one.
 

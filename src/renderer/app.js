@@ -3,7 +3,7 @@
 // item). Messages to and from the main process go through `bridge`.
 
 import { displayHotkey, hotkeyFromEvent, hotkeyProblem } from '../shared/hotkey.js';
-import { explainMissing, findItem, formatPrice, formatRate, quote, searchItems } from '../shared/pricing.js';
+import { explainMissing, findItem, formatPrice, formatRate, priceIn, quote, searchItems } from '../shared/pricing.js';
 import { renderCard } from './card.js';
 import { renderCheck } from './check.js';
 import { h, hideTip, icon } from './dom.js';
@@ -182,7 +182,7 @@ function renderCategories() {
 
 const SORT_KEYS = {
   name: (item) => item.name,
-  price: (item) => item.price ?? -1,
+  price: (item) => quote(item, data.dataset, settings.reference).price ?? -1,
   traded: (item) => item.traded,
   change: (item) => quote(item, data.dataset, settings.reference).change ?? -Infinity,
 };
@@ -232,7 +232,7 @@ function row(item) {
       'td',
       { class: 'price' },
       details.warning && h('span', { class: 'doubt', 'data-tip': details.warning }, '!'),
-      priceTag(item.price, details.unit),
+      priceTag(details.price, details.unit),
     ),
     h('td', { class: 'traded' }, item.traded.toLocaleString('en-US')),
     h('td', {}, trend(details)),
@@ -249,13 +249,16 @@ function renderDetail() {
     return;
   }
 
-  const { unit, warning } = quote(item, dataset, settings.reference);
+  const { unit, price, warning } = quote(item, dataset, settings.reference);
   const totals = h('span', { id: 'totals' });
   const showTotals = () => {
     totals.replaceChildren(
       ...dataset.refs
-        .filter((ref) => (item.price * quantity) / ref.inBase >= 0.001)
-        .map((ref) => priceTag(item.price * quantity, ref)),
+        .map((ref) => ({ ref, ...priceIn(item, ref) }))
+        .filter(({ amount }) => amount * quantity >= 0.001)
+        .map(({ ref, amount, isConverted }) =>
+          h('span', { 'data-tip': explainPrice(item, ref, isConverted) }, priceTag(amount * quantity * ref.inBase, ref)),
+        ),
     );
   };
   showTotals();
@@ -275,10 +278,16 @@ function renderDetail() {
   $('detail').replaceChildren(
     ...[
       h('div', { class: 'sum' }, input, '×', icon(item.icon, item.name), h('b', {}, item.name), '=', totals),
-      item.price && h('span', { class: 'rate' }, `Rate: ${formatRate(item.price, unit)}`),
+      item.price && h('span', { class: 'rate' }, `Rate: ${formatRate(price, unit)}`),
       warning && h('p', { class: 'warning' }, warning),
     ].filter(Boolean),
   );
+}
+
+/** The totals don't simply convert into each other, which looks like a mistake unless explained. */
+function explainPrice(item, ref, isConverted) {
+  if (isConverted) return item.key === ref.id ? null : `Converted, as too few were sold for ${ref.name}s in the last hour`;
+  return `What ${item.markets[ref.id].traded.toLocaleString('en-US')} were sold for in ${ref.name}s in the last hour`;
 }
 
 function renderFooter() {

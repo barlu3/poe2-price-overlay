@@ -1,6 +1,6 @@
 // Pieces that both the table and the hover card are made of.
 
-import { HOUR, STEP_HOURS, formatChange, formatPrice } from '../shared/pricing.js';
+import { HOUR, STEP_HOURS, formatChange, formatPrice, marketsOf } from '../shared/pricing.js';
 import { h, icon } from './dom.js';
 import { sparkline } from './sparkline.js';
 
@@ -17,12 +17,24 @@ export function priceTag(basePrice, unit) {
   );
 }
 
-/** Sparkline plus "+12.3%". */
+/** Sparkline plus "+12.3%". There is no history per market, so the points can differ from the price beside it. */
 export function trend({ points, change, unit }) {
   const label = formatChange(change);
   const direction = change == null || label === '0%' ? 'flat' : change > 0 ? 'up' : 'down';
-  const describe = ({ from, price }) => `${PERIOD.formatRange(from, from + STEP_HOURS * HOUR)}: ${formatPrice(price)} ${unit.short}`;
+  const describe = ({ from, price }) => `${PERIOD.formatRange(from, from + STEP_HOURS * HOUR)}: ${formatPrice(price)} ${unit.short}, averaged over all currencies`;
   return h('span', { class: `trend ${direction}` }, sparkline(points, describe), h('span', { class: 'change' }, label));
+}
+
+/**
+ * What the item sold for in each currency, as the game shows one market at a time and they differ:
+ * "20.7 (orb)   ≈ 233 ex   56 traded"
+ */
+export function markets(item, unit, refs) {
+  return marketsOf(item, refs).map(({ ref, price, traded, inBase }) => [
+    priceTag(price * ref.inBase, ref),
+    h('span', { class: 'when' }, ref === unit ? '' : `≈ ${formatPrice(inBase / unit.inBase)} ${unit.short}`),
+    h('span', { class: 'when' }, `${traded.toLocaleString('en-US')} traded`),
+  ]);
 }
 
 /** "2:00 PM", with the date unless it is today. */
