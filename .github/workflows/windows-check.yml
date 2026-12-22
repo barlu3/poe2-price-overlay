@@ -19,6 +19,7 @@ jobs:
       - run: npm test
       # Without compression, as nobody downloads this one
       - run: npx electron-builder --win nsis --publish never -c.compression=store
+        shell: bash # PowerShell takes the option apart at its dot
       - name: Compile the stand-in game and the helper
         shell: bash
         working-directory: windows-check
