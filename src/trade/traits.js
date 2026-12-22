@@ -14,7 +14,7 @@
 //   ids        what the site calls the modifier. Any of them will do, see idsOf()
 //   isWorse    for the few modifiers that are better when lower
 //   limits     the least that counts as this close to the item's own value
-//   strongest  only for totals: the item's modifier that adds the most to it, as { ids, limits }
+//   strongest  only for totals: the item's modifier that adds the most to it, as { ids, value, limits }
 
 import { average } from './estimate.js';
 
@@ -185,15 +185,16 @@ export function traitsOf(item, findTotal) {
       weight: own / from,
       limits: limits(total, value),
       inWords: (limit) => inWords(total, [limit]),
-      strongest: { ids: idsOf(strongest), limits: limits(strongest.text, strongest.values[0]) },
+      strongest: { ids: idsOf(strongest), value: strongest.values[0], limits: limits(strongest.text, strongest.values[0]) },
     });
   }
-  for (const mod of rest) if (!done.has(mod.text)) traits.push(single(mod));
+  for (const mod of rest) if (!done.has(mod.text)) traits.push(traitOf(mod));
   if (ALL_COUNT.includes(category)) for (const trait of traits) if (trait.weight) trait.weight = Math.max(trait.weight, 1);
   return traits.sort((a, b) => b.weight - a.weight);
 }
 
-function single(mod) {
+/** A trait of a modifier on its own. */
+export function traitOf(mod) {
   const { text, values } = mod;
   // "Adds 10 to 15" is filed under its average.
   const value = average(values);

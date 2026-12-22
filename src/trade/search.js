@@ -18,8 +18,46 @@ import { isRolled } from './traits.js';
  * @returns the query for the trade site
  */
 export function buildSearch(item, { traits = [], by = 'close', isToday = false, isLight = false } = {}) {
+  const parts = traits.map((trait) => {
+    const part = isLight && trait.strongest ? trait.strongest : trait;
+    const limit = part.limits[by] !== undefined && { [part.isWorse ? 'max' : 'min']: part.limits[by] };
+    return { ...part, limit };
+  });
+  return assemble(item, parts, { listed: isToday ? 'day' : 'any' });
+}
+
+/**
+ * The query for what the player ticked and typed in.
+ * @param filters  from filtersOf()
+ * @param edits    as from firstEdits()
+ * @param isLight  as above. The limits shrink by as much as the total is above the single modifier
+ */
+export function buildEdited(item, filters, { lines, ...choices }, { isLight = false } = {}) {
+  const parts = filters.flatMap((filter, i) => {
+    const { isOn, min, max } = lines[i] ?? {};
+    if (!isOn) return [];
+    const { strongest } = filter;
+    const share = isLight && strongest ? strongest.value / filter.value : 1;
+    const limit = Object.fromEntries(
+      Object.entries({ min, max })
+        .filter(([, value]) => Number.isFinite(value) && filter.value !== null)
+        .map(([name, value]) => [name, Math.round(value * share * 100) / 100]),
+    );
+    return { ...(isLight && strongest ? strongest : filter), limit: Object.keys(limit).length > 0 && limit };
+  });
+  return assemble(item, parts, { ...choices, isEdited: true });
+}
+
+const LISTED = { day: '1day', days: '3days', week: '1week' };
+
+/**
+ * @param parts    [{ filter | ids | field, limit }], where the limit is { min, max } or false
+ * @param choices  what firstEdits() lists beside its lines. "isEdited" says that the parts have all
+ *                 that the player wants of level and quality
+ */
+function assemble(item, parts, { listed = 'any', ...choices }) {
   // One offer per seller, or a single one with a dozen copies would decide the price.
-  const filters = { trade_filters: { filters: { collapse: { option: 'true' }, ...(isToday && { indexed: { option: '1day' } }) } } };
+  const filters = { trade_filters: { filters: { collapse: { option: 'true' }, ...(LISTED[listed] && { indexed: { option: LISTED[listed] } }) } } };
   const set = (group, name, value) => {
     filters[`${group}_filters`] ??= { filters: {} };
     filters[`${group}_filters`].filters[name] = value;
@@ -28,11 +66,10 @@ export function buildSearch(item, { traits = [], by = 'close', isToday = false, 
   // For modifiers with several ids. An item has only one of them, so all of these can share a group.
   // That matters, because the site refuses three such groups to visitors who aren't signed in.
   const either = { type: 'count', value: { min: 0 }, filters: [] };
-  for (const trait of traits) {
-    const { filter, ids, limits, isWorse } = isLight && trait.strongest ? trait.strongest : trait;
-    const limit = limits[by] !== undefined && { [isWorse ? 'max' : 'min']: limits[by] };
-    if (filter) {
-      set('equipment', filter, limit);
+  for (const { filter, field, ids, limit } of parts) {
+    if (filter || field) {
+      // Without a number there is nothing to ask for.
+      if (limit) set(...(field ?? ['equipment', filter]), limit);
       continue;
     }
     const group = ids.length > 1 ? either : all;
@@ -43,21 +80,22 @@ export function buildSearch(item, { traits = [], by = 'close', isToday = false, 
   }
   // "securable" are the offers that can be bought at once, without the seller being there.
   const query = { status: { option: 'securable' }, stats: either.filters.length ? [all, either] : [all], filters };
-  describe(item, query, set);
+  describe(item, query, set, choices);
   return query;
 }
 
 /** What kind of item it is, apart from its modifiers. */
-function describe(item, query, set) {
+function describe(item, query, set, { isExactBase = false, corrupted = item.corrupted ? 'yes' : 'no', isEdited = false }) {
   const { rarity, category, properties } = item;
   if (rarity === 'gem') {
     query.type = item.type;
+    if (isEdited) return;
     if (properties.level) set('misc', 'gem_level', { min: properties.level });
     if (properties.quality) set('type', 'quality', { min: properties.quality });
     return;
   }
 
-  set('misc', 'corrupted', { option: String(Boolean(item.corrupted)) });
+  if (corrupted !== 'any') set('misc', 'corrupted', { option: String(corrupted === 'yes') });
   if (item.unidentified) set('misc', 'identified', { option: 'false' });
 
   if (rarity === 'unique') {
@@ -65,13 +103,13 @@ function describe(item, query, set) {
     else set('type', 'rarity', { option: 'unique' });
     query.type = item.type;
   } else if (isRolled(item)) {
-    if (category.startsWith('map')) query.type = item.type;
+    if (category.startsWith('map') || (isExactBase && item.type)) query.type = item.type;
     else set('type', 'category', { option: category });
     set('type', 'rarity', { option: 'nonunique' });
   } else {
     query.type = item.type;
     if (category) set('type', 'rarity', { option: rarity });
     // The level decides which modifiers a plain base can still get.
-    if (rarity === 'normal' && properties.itemLevel >= 75) set('type', 'ilvl', { min: properties.itemLevel });
+    if (!isEdited && rarity === 'normal' && properties.itemLevel >= 75) set('type', 'ilvl', { min: properties.itemLevel });
   }
 }

@@ -7,6 +7,7 @@ import { explainMissing, findItem, formatPrice, formatRate, priceIn, quote, sear
 import { renderCard } from './card.js';
 import { renderCheck } from './check.js';
 import { h, hideTip, icon } from './dom.js';
+import { hideOffer, renderEditor } from './editor.js';
 import { OLD_DATA_HOURS, dataAge, priceTag, timeOf, trend } from './parts.js';
 
 const $ = (id) => document.getElementById(id);
@@ -38,6 +39,11 @@ bridge.on('view', (next) => {
   document.body.dataset.mode = view.mode;
   hideTip();
   closePopovers();
+  if (view.mode !== 'edit') {
+    hideOffer();
+    // Nothing of it may still be there for the next item.
+    $('check').querySelector('.editor')?.remove();
+  }
   if (view.mode === 'hidden') {
     // Two frames later the now empty page has been painted and the window may disappear.
     requestAnimationFrame(() => requestAnimationFrame(() => bridge.send('blank')));
@@ -61,6 +67,7 @@ function openTable(item) {
 function render() {
   if (view.mode === 'card') return renderCard($('card'), view, data, settings);
   if (view.mode === 'check') return renderCheck($('check'), view, data, settings);
+  if (view.mode === 'edit') return renderEditor($('check'), view, data, settings);
   if (view.mode !== 'table') return;
 
   const focused = document.activeElement.id;
@@ -382,6 +389,7 @@ $('show-log').addEventListener('click', () => bridge.send('showLog'));
 $('offers-in-panel').addEventListener('change', ({ target }) => bridge.send('setOffersInPanel', target.checked));
 
 document.addEventListener('keydown', (event) => {
+  if (view.mode === 'edit' && event.key === 'Escape') bridge.send('close');
   if (view.mode !== 'table') return;
   if (choosingHotkey) return chooseHotkey(event);
 

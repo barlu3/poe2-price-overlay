@@ -11,16 +11,17 @@ const { stats } = JSON.parse(readFileSync(new URL('../assets/names.json', import
 export const textOf = new Map(Object.entries(stats).flatMap(([text, ids]) => ids.map((id) => [id, text])));
 
 /**
- * @param offers  (query) => [{ amount, currency, minutes, mods, runes, properties }], what a search
+ * @param offers  (query) => [{ amount, currency, minutes, mods, runes, properties, name, type,
+ *                itemLevel, seller }], all but the first three optional. That's what a search
  *                finds, in any order. "mods" are lines such as "+20 to Strength", and "properties"
  *                looks like { 'Evasion Rating': 254 }
  * @returns { url, requests, close, limit, rule, state, most }: set "limit" to refuse everything with
  *          that wait in seconds, "rule" and "state" to change the allowance and how much of it is
  *          said to be used (see allowance.js for what they mean), or "most" to refuse searches with
- *          more modifiers than that
+ *          more modifiers than that. "refuses" does the same by the id of a modifier
  */
 export async function startMockTrade({ port = 0, offers = someOffers } = {}) {
-  const mock = { requests: [], limit: 0, rule: '100:10:60', state: '1:10:0', most: Infinity };
+  const mock = { requests: [], limit: 0, rule: '100:10:60', state: '1:10:0', most: Infinity, refuses: () => false };
   const found = new Map();
   const listings = new Map();
 
@@ -46,7 +47,7 @@ export async function startMockTrade({ port = 0, offers = someOffers } = {}) {
 
     if (url.pathname.startsWith('/api/trade2/search/poe2/') && request.method === 'POST') {
       const { query } = sent.body;
-      if (query.stats.flatMap(({ filters }) => filters).length > mock.most) {
+      if (query.stats.flatMap(({ filters }) => filters).length > mock.most || query.stats.some(({ filters }) => filters.some(({ id }) => mock.refuses(id)))) {
         return send(400, { error: { code: 2, message: 'Query is too complex. Please reduce the amount of filters used. Logging in will increase this limit.' } }, limits);
       }
       const isToday = query.filters.trade_filters.filters.indexed?.option === '1day';
@@ -73,18 +74,18 @@ export async function startMockTrade({ port = 0, offers = someOffers } = {}) {
   return mock;
 }
 
-function listing({ id, amount, currency, minutes, mods = [], runes = [], properties = {} }) {
+function listing({ id, amount, currency, minutes, mods = [], runes = [], properties = {}, name = '', type = 'Mock', itemLevel = 82, seller = 'Seller' }) {
   return {
     id,
     listing: {
       method: 'psapi',
       indexed: new Date(Date.now() - minutes * MINUTE).toISOString(),
       fee: 1200,
-      account: { name: 'Seller#1234', online: { league: 'Mock' } },
+      account: { name: `${seller}#1234`, online: { league: 'Mock' } },
       price: { type: '~price', amount, currency },
     },
     item: {
-      ilvl: 82, name: '', typeLine: 'Mock', baseType: 'Mock', identified: true,
+      ilvl: itemLevel, name, typeLine: type, baseType: type, identified: true,
       // The second part of a value says in which colour to show it.
       properties: [{ name: 'Mock', values: [] }, ...Object.entries(properties).map(([name, value]) => ({ name: marked(name), values: [[String(value), 1]] }))],
       // The site is moving from texts to objects, and sends both.

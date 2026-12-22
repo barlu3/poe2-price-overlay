@@ -14,12 +14,13 @@
 
 import { findItem, fold } from '../shared/pricing.js';
 import { average, estimate } from './estimate.js';
+import { canChooseBase, describeFilters, filtersOf, firstEdits } from './filters.js';
 import { readItem, readOffered } from './item.js';
 import { Lexicon } from './lexicon.js';
 import { pageFor } from './page.js';
-import { buildSearch } from './search.js';
+import { buildEdited, buildSearch } from './search.js';
 import { TooComplexError, TradeError } from './site.js';
-import { compare, isRolled, rangesOf, rollsOf, traitsOf } from './traits.js';
+import { compare, isRolled, rangesOf, rollsOf, traitOf, traitsOf } from './traits.js';
 
 // How many offers the panel shows.
 const SHOWN = 6;
@@ -45,6 +46,7 @@ export class PriceCheck {
   #learnedFrom = null;
   // How many traits the trade site takes in one search, as far as is known.
   #most = Infinity;
+  #refusesTotals = false;
 
   /**
    * @param names  the content of assets/names.json
@@ -85,6 +87,8 @@ export class PriceCheck {
    *                      and "near", "close" or "wide" to their values. "any" means whatever the rolls
    *   { seen }           poe2scout's prices for the unique, or for all that it can be
    *   { page }           address of a search for the browser, with the same traits
+   *   { search }         the same search for the player to change: { filters, edits, canChooseBase },
+   *                      see filters.js
    *   { isSearching }    whether there is more to come
    *   { total, value }   number of offers, and what estimate() makes of those that are just as good.
    *                      "isLeast" is set if none of the first "seen" ones is, so that the item is
@@ -94,6 +98,10 @@ export class PriceCheck {
    *                      "match" is the average place of a unique's rolls, or how a similar item
    *                      compares: 0.9 is about a tenth worse. "sample" says which offers these are:
    *                      "all" there are, the cheapest listed "today", or the "cheapest" of any age
+   *   { found }          all offers the app has seen, cheapest first, with more about each: { inBase,
+   *                      seller, title, type, itemLevel, isCorrupted, properties, mods, missing }.
+   *                      "mods" are [{ text, mine }] with what the player's item has of the same, and
+   *                      "missing" is what only that one has
    *   { isShort }        something was left out because the site allows only so many searches
    *   { problem }        why the trade site gave no answer
    */
@@ -105,7 +113,9 @@ export class PriceCheck {
     const known = knownAbout(item, dataset);
     const how = this.#compareBy(item, known);
     const { kind, traits, ladder, first } = how;
+    const filters = filtersOf(item, traits);
     const aim = ({ traits: asked, by }) => ({
+      search: { filters: describeFilters(filters), edits: firstEdits(item, filters, { by, count: asked.length }), canChooseBase: canChooseBase(item) },
       page: pageFor(this.#base, league, asked.length, (count) => buildSearch(item, { traits: asked.slice(0, count), by })),
       basis: { by, count: asked.length },
     });
@@ -161,11 +171,64 @@ export class PriceCheck {
           .slice(0, SHOWN)
           .sort((a, b) => b.listedAt - a.listedAt)
           .map((offer) => this.#describe(offer, dataset)),
+        found: this.#list(best.offers, item, dataset),
       });
     } catch (error) {
       if (signal?.aborted || !(error instanceof TradeError)) throw error;
       advance({ isSearching: false, problem: error.message });
     }
+  }
+
+  /** The address of the search that the player put together. Without edits it is the app's own. */
+  pageFor(item, edits, { league, dataset }) {
+    const filters = this.#filtersFor(item, dataset);
+    const wanted = edits.lines.filter(({ isOn }) => isOn).length;
+    // If it is too long, the last lines have to go. Those matter least.
+    const first = (count) => ({ ...edits, lines: edits.lines.map((line) => ({ ...line, isOn: line.isOn && count-- > 0 })) });
+    return pageFor(this.#base, league, wanted, (count) => buildEdited(item, filters, first(count)));
+  }
+
+  /**
+   * Searches for what the player put together.
+   * @param onStep  called with what changes compared to run():
+   *   { isEdited, isSearching, total, found, problem }
+   *   { isLoose }  the site took only a simpler search, so some offers have less than was asked for
+   */
+  async searchEdited(item, edits, { league, dataset, signal, onStep }) {
+    const filters = this.#filtersFor(item, dataset);
+    const how = this.#compareBy(item, knownAbout(item, dataset));
+    let step = { isEdited: true, isSearching: true, isLoose: false, isShort: false, total: undefined, found: [], problem: undefined };
+    const advance = (more) => onStep((step = { ...step, ...more }));
+    advance();
+    try {
+      const search = (isLight) => this.#site.search(league, buildEdited(item, filters, edits, { isLight }), { signal });
+      const hasTotals = filters.some(({ strongest }, i) => strongest && edits.lines[i]?.isOn);
+      let isLoose = hasTotals && this.#refusesTotals;
+      let result;
+      try {
+        result = await search(isLoose);
+      } catch (error) {
+        if (!(error instanceof TooComplexError) || !hasTotals || isLoose) throw error;
+        // Totals are what the site finds most work, and it will hardly change its mind.
+        this.#refusesTotals = isLoose = true;
+        result = await search(isLoose);
+      }
+      const offers = [];
+      for (let part = 0; part < REQUESTS; part++) {
+        const more = await this.#read(result, item, how, { part, signal });
+        if (!more.length) break;
+        offers.push(...more);
+        advance({ total: result.total, isLoose, found: this.#list(offers, item, dataset) });
+      }
+      advance({ total: result.total, isLoose, isSearching: false });
+    } catch (error) {
+      if (signal?.aborted || !(error instanceof TradeError)) throw error;
+      advance({ isSearching: false, problem: error.message });
+    }
+  }
+
+  #filtersFor(item, dataset) {
+    return filtersOf(item, this.#compareBy(item, knownAbout(item, dataset)).traits);
   }
 
   /**
@@ -258,6 +321,29 @@ export class PriceCheck {
     // Most have short names that everyone uses, and the site's ids are the same: "annul", "regal".
     const isShort = /^[a-z]{1,9}$/.test(currency);
     return { amount, name: ref?.short ?? (isShort ? currency : name), picture, listedAt, match };
+  }
+
+  /** Offers with all there is to say about them, cheapest first, as far as the prices can be compared. */
+  #list(offers, item, dataset) {
+    const own = new Map();
+    // What stands in the description of a gem is the same on all of them.
+    const ownMods = item.rarity === 'gem' ? [] : item.mods;
+    for (const { text, values } of ownMods) own.set(text, (own.get(text) ?? 0) + (average(values) ?? 0));
+    return offers.map((offer) => {
+      const { seller, name, type, itemLevel, isCorrupted, properties } = offer;
+      const has = new Set();
+      const mods = offer.mods.map(({ text }) => {
+        const known = this.#lexicon.findStat(text);
+        if (!known?.isExact || !own.has(known.text)) return { text, mine: null };
+        has.add(known.text);
+        const [value, mine] = [average(known.values), own.get(known.text)];
+        // Without a number, having it is all there is.
+        return { text, mine: value === null ? 'same' : Math.round(mine * 100) / 100, difference: value === null ? 0 : (value - mine) * (traitOf({ ...known, source: 'explicit' }).isWorse ? -1 : 1) };
+      });
+      const missing = ownMods.filter((mod) => !has.has(mod.text)).map((mod) => traitOf(mod)).map(({ inWords, value }) => inWords(value));
+      const rate = this.#worth(offer.currency, dataset);
+      return { ...this.#describe(offer, dataset), inBase: rate && rate * offer.amount, seller, title: name, type, itemLevel, isCorrupted, properties, mods, missing };
+    });
   }
 
   /** One unit of a currency in the unit of all exchange prices, or null if nobody trades it. */

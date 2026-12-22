@@ -44,11 +44,12 @@ tools that build the installer, not in the app.
 | In game | What happens |
 | --- | --- |
 | **Ctrl+D** over an item | Its value, beside its description. Moving the cursor away closes it |
-| **Ctrl+D** again | Your browser opens the trade site with the offers for this item, cheapest first |
+| **Ctrl+D** again | The panel stays open and takes clicks: choose the modifiers, change their rolls, search |
+| **Ctrl+D** once more | Your browser opens the trade site with that search, cheapest first |
 | **Ctrl+G** over an item | Small price card next to the cursor. Clicks still go to the game |
 | **Ctrl+G** again | Full table with that item and its stack size filled in |
 | **Ctrl+G** over nothing | Full table, ready to search |
-| **Ctrl+G**, **Esc**, or a click beside the table | Back to the game |
+| **Esc** or a click beside the panel or table | Back to the game. **Ctrl+G** also closes the table |
 
 In the table, just type to search every category. Up/Down picks an item, Enter jumps to the
 quantity box, and the bottom bar shows what that many are worth in each currency.
@@ -75,11 +76,29 @@ You can keep Ctrl held and tap D or G over several items in a row.
 | Unique | What the cheapest one costs, how well this one rolled, and what the cheapest cost on each day of the last week |
 | Unidentified unique | Every unique it can be, with its price |
 | Rare and magic items | Which of its modifiers the price depends on |
-| Gems, plain bases, waystones | No price, because no list has one. Press **Ctrl+D** again for the offers |
+| Gems, plain bases, waystones | No price, because no list has one. Press **Ctrl+D** twice more for the offers |
 
 **The price of a unique is that of the single cheapest one, whatever its rolls.** Read it as "at
 least": one with high rolls can be worth many times as much. poe2scout looks about once a day, counts
 only offers that can be bought at once, and leaves out corrupted items unless they are jewels.
+
+### Changing the search
+
+After the second **Ctrl+D** every modifier of the item has a line with a tick, a least and a most.
+
+- **Ticked** modifiers are asked for. At first those are the ones the app thinks the price depends on,
+  a little below your rolls. Example: with +158 mana, *Close* asks for at least 126 (80%), so rings
+  that are slightly worse count as well. Asking for exactly your rolls mostly finds nothing.
+- **Loose, Close, Near, Same** set all numbers at once. You can also type them, and leave one empty.
+- "Adds 1 to 53 damage" counts as its average, 27. That is how the trade site does it.
+- The buttons below switch between any base and only this one, corrupted or not, and how long ago an
+  offer was listed.
+- **Open trade site** shows the result in your browser. **Search** shows it in the panel, but only with
+  [live offers](#estimates-from-live-offers-off-by-default) switched on.
+
+The offers in the panel have their price, how good they are compared to yours, item level, age and
+seller. Point at one to see its whole item, with your own roll beside each modifier: green is better
+than yours, red is worse.
 
 If the trade site in your browser calls a search too complex, sign in there. It allows bigger
 searches then.
@@ -212,7 +231,7 @@ without the real ones.
 src/main/      Electron main process
   main.js            decides what a hotkey press means, and connects the rest
   game-window.js     finds the game window, follows its focus and takes the picture
-  item-check.js      Ctrl+D: from the picture to the panel, and on to the browser
+  item-check.js      Ctrl+D: from the picture to the panel, its search, and on to the browser
   tooltip-reader.js  runs the reader in a thread of its own
   item-grabber.js    Ctrl+G: gets the hovered item through the clipboard
   prices.js          downloads prices whenever poe2scout has new ones, and caches them
@@ -243,7 +262,8 @@ and this keeps the page itself without any network access except for item icons.
 - [poe2scout](https://github.com/poe2scout/poe2scout) for the prices
 - [Exiled Exchange 2](https://github.com/Kvan7/Exiled-Exchange-2), whose key order and timing for
   copying items this app follows, whose lists of names it uses (MIT, see `assets/names-license.txt`),
-  and whose code shows how the trade site is asked
+  whose code shows how the trade site is asked, and whose price check window is the model for
+  changing the search in the panel
 - [poe2-price-check](https://github.com/Manu-Zaser/poe2-price-check) by Manuel Zatschkowitsch, for
   the list of modifiers that carry the price (MIT, see `src/trade/traits-license.txt`)
 - [electron-overlay-window](https://github.com/SnosMe/electron-overlay-window) and

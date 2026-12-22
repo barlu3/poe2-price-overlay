@@ -3,6 +3,7 @@
 //   hidden  not on screen at all, so it can't cost frames or swallow clicks
 //   card    small price card by the cursor. The game keeps focus and clicks pass through
 //   check   value and offers for one item, beside its tooltip in the game. Otherwise like the card
+//   edit    the check, once the player wants to change something in it. Takes focus like the table
 //   opening the check, while the browser opens. Takes focus, but clicks still pass through
 //   table   the full price table. Takes focus, and a click beside it closes it instead of
 //           reaching the game, where it could move the character or grab an item
@@ -70,7 +71,7 @@ export class Overlay extends EventEmitter {
 
   /** Whether what is shown needs the focus, which is up to the caller to get. */
   get takesFocus() {
-    return this.mode === 'table' || this.mode === 'opening';
+    return ['table', 'edit', 'opening'].includes(this.mode);
   }
 
   send(channel, payload) {
@@ -98,13 +99,23 @@ export class Overlay extends EventEmitter {
 
   /** Shows more about the same item, unless the check has been closed. */
   updateCheck(check) {
-    if (this.mode === 'check') this.#sendView({ ...this.#view, check });
+    if (this.mode === 'check' || this.mode === 'edit') this.#sendView({ ...this.#view, check });
+  }
+
+  /** Keeps the check open and lets it be clicked. */
+  showEditor() {
+    clearInterval(this.#leash);
+    this.mode = 'edit';
+    this.#sendView({ ...this.#view, mode: 'edit' });
+    this.window.setIgnoreMouseEvents(false);
+    this.window.focus();
   }
 
   /** Keeps the check where it is until the browser takes the focus. */
   showOpening() {
     clearInterval(this.#leash);
     this.mode = 'opening';
+    this.window.setIgnoreMouseEvents(true);
     this.#sendView({ ...this.#view, isOpening: true });
   }
 
@@ -155,7 +166,7 @@ export class Overlay extends EventEmitter {
   #leaveItem() {
     clearInterval(this.#leash);
     this.cardItem = null;
-    if (this.mode === 'check') this.emit('checkClosed');
+    if (this.mode === 'check' || this.mode === 'edit') this.emit('checkClosed');
   }
 
   #sendView(view) {

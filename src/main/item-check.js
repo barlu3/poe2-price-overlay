@@ -2,7 +2,8 @@
 //
 //   picture of the window -> text of the item's tooltip -> prices and a search -> panel
 //
-// A second press over the same item opens that search on the trade site, in the player's browser.
+// A second press over the same item keeps the panel open, so that the player can change the search in
+// it. A third one opens that search on the trade site, in the player's browser.
 //
 // One picture per key press and never one by itself. GGG's rules for tools demand that: "Reading
 // from the screen or clipboard may only be performed once per manual key press."
@@ -18,10 +19,14 @@ const TWO_FRAMES = 35;
 // tab, are more than 20 pixels wide.
 const STILL = 6;
 
-/** Emits "open" with the address of the search that the browser should show. */
+/**
+ * Emits "edit" once the panel waits for clicks, and "open" with the address of the search that the
+ * browser should show.
+ */
 export class ItemCheck extends EventEmitter {
   #controller = null;
-  #latest = null; // { cursor, item, page, isShown, isPressedAgain }
+  #latest = null; // { number, cursor, item, league, dataset, step, edits, isShown, isPressedAgain }
+  #count = 0;
 
   /**
    * @param game     GameWindow
@@ -45,10 +50,11 @@ export class ItemCheck extends EventEmitter {
   /** @param cursor  where it is on the screen */
   press(cursor) {
     const latest = this.#latest;
+    if (this.overlay.mode === 'edit') return this.open(latest.edits);
     const isOpen = this.overlay.mode === 'check';
     const isStill = latest && Math.hypot(cursor.x - latest.cursor.x, cursor.y - latest.cursor.y) <= STILL;
     if (isStill && !latest.isShown) latest.isPressedAgain = true; // still being read
-    else if (isStill && isOpen && latest.page) this.#open(latest.page);
+    else if (isStill && isOpen && latest.step?.page) this.#edit();
     else this.#lookUp(cursor, isOpen ? latest.item : null);
   }
 
@@ -59,7 +65,7 @@ export class ItemCheck extends EventEmitter {
     this.#controller?.abort();
     this.#controller = new AbortController();
     const { signal } = this.#controller;
-    const latest = { cursor, item: null, page: null, isShown: false, isPressedAgain: false };
+    const latest = { cursor, number: ++this.#count, item: null, league: null, dataset: null, step: null, edits: null, isShown: false, isPressedAgain: false };
     this.#latest = latest;
     await hidden;
     if (signal.aborted) return;
@@ -103,13 +109,13 @@ export class ItemCheck extends EventEmitter {
 
       const league = dataset?.league.value ?? this.settings.get('league');
       if (!league) return show({ item, problem: 'The league isn’t known yet. Try again in a moment.' });
-      latest.item = item;
+      Object.assign(latest, { item, league, dataset });
       const offersInPanel = this.settings.get('offersInPanel');
       const onStep = (step) => {
         const isSecond = !latest.isShown && (latest.isPressedAgain || isDeepStrictEqual(item, shown));
-        latest.page = step.page;
-        show({ item, league, ...step });
-        if (isSecond && step.page) this.#open(step.page);
+        latest.step = step;
+        show({ item, league, number: latest.number, ...step });
+        if (isSecond && step.page) this.#edit();
       };
       await this.check.run(item, { league, dataset, offersInPanel, signal, onStep });
     } catch (error) {
@@ -117,6 +123,41 @@ export class ItemCheck extends EventEmitter {
       this.log(error.stack);
       show({ problem: 'Something went wrong. The log file has the details.' });
     }
+  }
+
+  #edit() {
+    this.overlay.showEditor();
+    this.emit('edit');
+  }
+
+  /** The player changed something in the panel. */
+  change(edits) {
+    if (this.overlay.mode === 'edit') this.#latest.edits = edits;
+  }
+
+  /** Searches for what the player put together, instead of anything that is still going on. */
+  async search(edits) {
+    if (this.overlay.mode !== 'edit' || !this.settings.get('offersInPanel')) return;
+    const { item, league, dataset, step, number } = this.#latest;
+    this.change(edits);
+    this.#controller.abort();
+    this.#controller = new AbortController();
+    const { signal } = this.#controller;
+    const show = (more) => !signal.aborted && this.overlay.updateCheck({ item, league, number, ...step, ...more });
+    try {
+      await this.check.searchEdited(item, edits, { league, dataset, signal, onStep: show });
+    } catch (error) {
+      if (signal.aborted) return;
+      this.log(error.stack);
+      show({ isEdited: true, isSearching: false, problem: 'Something went wrong. The log file has the details.' });
+    }
+  }
+
+  /** @param edits  what the player put together, or null for the app's own search */
+  open(edits) {
+    if (this.overlay.mode !== 'edit') return;
+    const { item, step, ...where } = this.#latest;
+    this.#open(edits ? this.check.pageFor(item, edits, where) : step.page);
   }
 
   #open(page) {

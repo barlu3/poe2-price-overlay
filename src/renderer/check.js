@@ -1,6 +1,6 @@
 // The panel beside an item's tooltip in the game: what the item is worth, which of its modifiers
 // that depends on, and the latest offers. It is sent again whenever more is known (see
-// price-check.js, which also explains what is sent).
+// price-check.js, which also explains what is sent). editor.js has the same with a search to change.
 
 import { displayHotkey } from '../shared/hotkey.js';
 import { formatPrice, historyIn, pickUnit, quote } from '../shared/pricing.js';
@@ -16,14 +16,14 @@ export function renderCheck(root, view, { dataset }, settings) {
       item && title(item),
       ...(traded ? onExchange(view.check, dataset, settings) : kind ? offTheExchange(view, dataset, settings) : []),
       !kind && problem && h('p', { class: 'problem' }, problem),
-      page && h('p', { class: 'again' }, ...(view.isOpening ? ['Opening the trade site…'] : [h('kbd', {}, displayHotkey(settings.checkHotkey)), ' again opens the trade site'])),
+      page && h('p', { class: 'again' }, ...(view.isOpening ? ['Opening the trade site…'] : [h('kbd', {}, displayHotkey(settings.checkHotkey)), ' again to change the search'])),
       (traded || kind) && h('p', { class: 'source' }, [sourceOf(view.check), league].filter(Boolean).join(', ')),
     ].filter(Boolean),
   );
   place(root, view);
 }
 
-function title({ name, type }) {
+export function title({ name, type }) {
   return h('div', { class: 'title' }, h('h1', {}, name ?? type), name && type && h('p', {}, type));
 }
 
@@ -47,17 +47,12 @@ function onExchange({ item, traded }, dataset, { reference }) {
 }
 
 function offTheExchange({ check, isOpening }, dataset, settings) {
-  const { item, kind, basis, seen, total, value, offers, sample, isShort, problem } = check;
+  const { item, kind, seen, offers, sample, isShort, problem } = check;
   const { reference } = settings;
   const isSearching = check.isSearching && !isOpening; // opening the site ends the app's own search
   const one = item.candidates ? null : seen[0];
-  const isSoldOut = total === 0 && basis.by === 'any';
-  const headline = value ? asEstimated(check, dataset, reference) : one && !isSoldOut ? asSeen(item, one, dataset, reference) : [];
-  const isUnknown = !headline.length && !item.candidates && total === undefined;
   return [
-    ...headline,
-    isUnknown && kind !== 'similar' && note(item.rarity === 'unique' ? 'poe2scout has no price for this one.' : 'No list has prices for this kind of item.'),
-    total === 0 && !isSearching && note(nobodySells(kind, basis)),
+    ...headline({ check, isOpening }, dataset, settings),
     problem && h('p', { class: 'problem' }, problem),
     isSearching && note('Searching the trade site…'),
     ...(kind === 'rolls' ? rolls(check, one, dataset, reference) : kind === 'similar' ? modifiers(check) : []),
@@ -67,6 +62,20 @@ function offTheExchange({ check, isOpening }, dataset, settings) {
     isShort && note('The trade site allows only so many searches at a time. In a few minutes this can be more exact.'),
     item.candidates && listOf('It can be one of these', possible(item.candidates, seen, dataset, reference)),
   ];
+}
+
+/** The value as far as it is known, or why it isn't. */
+export function headline({ check, isOpening }, dataset, { reference }) {
+  const { item, kind, basis, seen, total, value, isSearching } = check;
+  const one = item.candidates ? null : seen[0];
+  const isSoldOut = total === 0 && basis.by === 'any';
+  const known = value ? asEstimated(check, dataset, reference) : one && !isSoldOut ? asSeen(item, one, dataset, reference) : [];
+  const isUnknown = !known.length && !item.candidates && total === undefined;
+  return [
+    ...known,
+    isUnknown && kind !== 'similar' && note(item.rarity === 'unique' ? 'poe2scout has no price for this one.' : 'No list has prices for this kind of item.'),
+    total === 0 && (!isSearching || isOpening) && note(nobodySells(kind, basis)),
+  ].filter(Boolean);
 }
 
 const HEADINGS = { all: 'All offers', today: 'Cheapest offers since yesterday', cheapest: 'Cheapest offers' };
@@ -141,12 +150,12 @@ function modifiers({ item, traits, basis, total }) {
   ];
 }
 
-const note = (...content) => h('p', { class: 'note' }, ...content);
+export const note = (...content) => h('p', { class: 'note' }, ...content);
 
-const percent = (share) => `${Math.round(share * 100)}%`;
+export const percent = (share) => `${Math.round(share * 100)}%`;
 
 /** @param rows  a list of columns for each. More than two need a class that says how wide they are */
-function listOf(heading, rows, className) {
+export function listOf(heading, rows, className) {
   return h('section', {}, h('h2', {}, heading), h('ol', { class: className }, ...rows.map((columns) => h('li', {}, ...columns))));
 }
 
@@ -155,7 +164,7 @@ function offered({ amount, name, picture, listedAt, match }, kind) {
   return [amountTag(amount, name, picture), kind !== 'same' && when(comparison(match, kind)), when(age === 'just now' ? age : `${age} ago`)];
 }
 
-function comparison(match, kind) {
+export function comparison(match, kind) {
   if (match === null) return '';
   if (kind === 'rolls') return `rolled ${percent(match)}`;
   const difference = Math.round((match - 1) * 100);
@@ -163,7 +172,7 @@ function comparison(match, kind) {
 }
 
 /** One row per day, newest first, in the currency of the headline and at that day's rates. */
-function daily(unique, dataset, reference) {
+export function daily(unique, dataset, reference) {
   const unit = pickUnit(unique.price, dataset.refs, reference);
   const days = historyIn(unique, unit, dataset.uniques.rates).reverse();
   return days.map(({ price, stepsAgo }) => [amountTag(price, unit.short, unit.icon), when(['today', 'yesterday'][stepsAgo] ?? `${stepsAgo} days ago`)]);
@@ -177,14 +186,14 @@ function possible(names, seen, dataset, reference) {
   ];
 }
 
-const when = (text) => h('span', { class: 'when' }, text);
+export const when = (text) => h('span', { class: 'when' }, text);
 
-function amountTag(amount, name, picture) {
+export function amountTag(amount, name, picture) {
   return h('span', { class: 'price-tag' }, h('b', {}, formatPrice(amount)), icon(picture, name, 'orb'), h('span', { class: 'currency' }, name));
 }
 
 /** Beside the tooltip, on the side with more room. */
-function place(root, { box, at, area }) {
+export function place(root, { box, at, area }) {
   const { width, height } = root.getBoundingClientRect();
   const gap = 10;
   const margin = 8;

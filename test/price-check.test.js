@@ -36,6 +36,16 @@ async function setUp(t, options) {
     await check.run(check.identify(lines, dataset), { league: LEAGUE, dataset, offersInPanel, signal, onStep: (step) => steps.push(step) });
     return steps;
   };
+  const edited = async (lines, change, { dataset = DATASET } = {}) => {
+    const steps = [];
+    const [first] = await run(lines, { dataset, offersInPanel: false });
+    const edits = structuredClone(first.search.edits);
+    change(edits, first.search.filters);
+    const item = check.identify(lines, dataset);
+    const page = check.pageFor(item, edits, { league: LEAGUE, dataset });
+    await check.searchEdited(item, edits, { league: LEAGUE, dataset, onStep: (step) => steps.push(step) });
+    return { steps, page };
+  };
   const asked = (part) => mock.requests.filter((request) => request.path.includes(part));
   /** What each search asked for, by the text of the modifiers. Those for offers of the last day say so. */
   const searches = () =>
@@ -44,7 +54,7 @@ async function setUp(t, options) {
       ...query.filters.equipment_filters?.filters,
       ...(query.filters.trade_filters.filters.indexed && { isToday: true }),
     }));
-  return { mock, run, asked, searches };
+  return { mock, run, edited, asked, searches };
 }
 
 /** The search in the address of a page. */
@@ -358,4 +368,82 @@ test('the value is the middle of the three cheapest offers', () => {
 test('ages are short', () => {
   const minute = 60_000;
   assert.deepEqual([10, minute, 59 * minute, 60 * minute, 47 * 60 * minute, 49 * 60 * minute].map(formatAge), ['just now', '1 min', '59 min', '1 h', '1 day', '2 days']);
+});
+
+test('the player can start from the app’s own search', async (t) => {
+  const { run, edited } = await setUp(t);
+  for (const lines of [items.rareRing, items.rareBoots, items.uniqueHelmet]) {
+    const [{ search, page }] = await run(lines, { offersInPanel: false });
+    assert.equal(search.filters.length, search.edits.lines.length);
+    const { page: same } = await edited(lines, () => {});
+    assert.deepEqual(searchOn(same), searchOn(page), 'unchanged, it asks for the same');
+  }
+});
+
+test('lists everything on the item, the single modifiers behind a total as well', async (t) => {
+  const { run } = await setUp(t);
+  const [{ search }] = await run(items.rareBoots, { offersInPanel: false });
+  const words = (group) => search.filters.filter((filter) => filter.group === group).map((filter) => filter.words);
+  assert.ok(words('main').includes('30% increased Movement Speed'));
+  assert.ok(words('other').includes('+42% to Cold Resistance'), words('other').join());
+  assert.deepEqual(words('item'), ['Quality', 'Item level']);
+  assert.equal(search.canChooseBase, false, 'the list doesn’t know this base');
+  assert.equal((await run(items.rareRing, { offersInPanel: false }))[0].search.canChooseBase, true);
+  const speed = search.filters.find((filter) => filter.words.includes('Movement Speed'));
+  assert.deepEqual(speed.limits, { near: 30, close: 30, wide: 25, exact: 30 });
+});
+
+test('searches for what the player ticked and typed', async (t) => {
+  const { edited, mock } = await setUp(t);
+  const { steps, page } = await edited(items.rareBoots, (edits, filters) => {
+    filters.forEach(({ words }, i) => {
+      edits.lines[i].isOn = /Cold|Rarity|Item level/.test(words);
+      if (/Cold/.test(words)) Object.assign(edits.lines[i], { min: 30, max: 45 });
+      if (/Rarity/.test(words)) Object.assign(edits.lines[i], { min: null, max: null });
+    });
+    Object.assign(edits, { corrupted: 'any', listed: 'days' });
+  });
+  const { query } = mock.requests.find(({ path }) => path.includes('/search/')).body;
+  assert.deepEqual(searchOn(page).query, query, 'the browser shows the same');
+  const asked = Object.fromEntries(query.stats.flatMap(({ filters }) => filters).map(({ id, value }) => [textOf.get(id), value]));
+  assert.deepEqual(asked, { '#% increased Rarity of Items found': undefined, '#% to Cold Resistance': { min: 30, max: 45 } });
+  assert.deepEqual(query.filters.type_filters.filters, { category: { option: 'armour.boots' }, rarity: { option: 'nonunique' }, ilvl: { min: 83 } });
+  assert.equal(query.filters.misc_filters, undefined);
+  assert.deepEqual(query.filters.trade_filters.filters.indexed, { option: '3days' });
+
+  const last = steps.at(-1);
+  assert.deepEqual([last.isEdited, last.isSearching, last.total, last.found.length], [true, false, 23, 20]);
+  const [offer] = last.found;
+  assert.deepEqual([offer.inBase, offer.seller, offer.type, offer.itemLevel], [600, 'Seller', 'Mock', 82]);
+  assert.deepEqual(offer.mods.find(({ text }) => /Cold/.test(text)), { text: '30% to Cold Resistance', mine: 42, difference: -12 });
+  assert.ok(offer.missing.includes('+36 to maximum Life'));
+});
+
+test('the player can ask for the very same base', async (t) => {
+  const { edited } = await setUp(t);
+  const { page } = await edited(items.rareRing, (edits) => (edits.isExactBase = true));
+  const { type, filters } = searchOn(page).query;
+  assert.deepEqual([type, filters.type_filters.filters], ['Ruby Ring', { rarity: { option: 'nonunique' } }]);
+});
+
+test('does without totals if the site finds them too complex', async (t) => {
+  // It takes single modifiers, but no totals.
+  const { edited, mock } = await setUp(t);
+  mock.refuses = (id) => id.startsWith('pseudo.');
+  const change = (edits, filters) => edits.lines.forEach((line, i) => (line.isOn = /total maximum Life/.test(filters[i].words)));
+  const lines = ring('+90% to fire resistance', '+100 to maximum life', '+25 to strength'); // 150 life in total
+  const { steps } = await edited(lines, change);
+  assert.equal(steps.at(-1).isLoose, true);
+  const asked = () => mock.requests.filter(({ path }) => path.includes('/search/')).map(({ body }) => body.query.stats[0].filters[0]);
+  assert.deepEqual(asked().map(({ id, value }) => [textOf.get(id), value.min]), [['+# total maximum Life', 120], ['# to maximum Life', 80]]);
+  await edited(lines, change);
+  assert.equal(asked().length, 2, 'it is remembered, and so is the answer');
+});
+
+test('says why the player’s own search failed', async (t) => {
+  const { edited, mock } = await setUp(t);
+  mock.most = 0;
+  const { steps } = await edited(items.uniqueHelmet, () => {});
+  assert.deepEqual([steps.at(-1).isSearching, steps.at(-1).found], [false, []]);
+  assert.match(steps.at(-1).problem, /too complex/);
 });

@@ -10,7 +10,7 @@ const THERE = { x: 900, y: 300 };
 const BOX = { x: 100, y: 50, width: 400, height: 300 };
 
 /** The real ItemCheck between stand-ins. "under" is what the reader finds under the cursor. */
-function setUp({ under = 'Mageblood', league = 'Test League', readsFor = 0 } = {}) {
+function setUp({ under = 'Mageblood', league = 'Test League', readsFor = 0, offersInPanel = true } = {}) {
   const world = { under, readsFor, pictures: 0, shown: [], opened: [], log: [], hasLeft: false, isBlack: false };
 
   const overlay = Object.assign(new EventEmitter(), {
@@ -21,7 +21,10 @@ function setUp({ under = 'Mageblood', league = 'Test League', readsFor = 0 } = {
       world.shown.push({ box, ...content });
     },
     updateCheck(content) {
-      if (overlay.mode === 'check') world.shown.push(content);
+      if (['check', 'edit'].includes(overlay.mode)) world.shown.push(content);
+    },
+    showEditor() {
+      overlay.mode = 'edit';
     },
     showOpening() {
       overlay.mode = 'opening';
@@ -29,7 +32,7 @@ function setUp({ under = 'Mageblood', league = 'Test League', readsFor = 0 } = {
     async hide() {
       const { mode } = overlay;
       overlay.mode = 'hidden';
-      if (mode === 'check') overlay.emit('checkClosed');
+      if (['check', 'edit'].includes(mode)) overlay.emit('checkClosed');
     },
   });
   const game = {
@@ -50,6 +53,12 @@ function setUp({ under = 'Mageblood', league = 'Test League', readsFor = 0 } = {
     },
   };
   const check = {
+    pageFor: ({ name }, { min }, { league }) => `https://trade.example/${league}/${name}/${min}`,
+    async searchEdited({ name }, { min }, { signal, onStep }) {
+      onStep({ isEdited: true, isSearching: true });
+      await sleep(20);
+      onStep({ isEdited: true, isSearching: false, total: min, wasAborted: signal.aborted });
+    },
     identify: ([{ text }]) => (text === 'Gibberish' ? null : { name: text, properties: {} }),
     async run({ name }, { signal, onStep }) {
       if (name === 'Divine Orb') return onStep({ traded: { price: 300 } });
@@ -60,13 +69,13 @@ function setUp({ under = 'Mageblood', league = 'Test League', readsFor = 0 } = {
     },
   };
   const prices = { dataset: league && { league: { value: league } } };
-  const itemCheck = new ItemCheck({ game, overlay, reader, prices, check, settings: { get: () => null }, log: (line) => world.log.push(line) });
+  const itemCheck = new ItemCheck({ game, overlay, reader, prices, check, settings: { get: (name) => (name === 'offersInPanel' ? offersInPanel : null) }, log: (line) => world.log.push(line) });
   itemCheck.on('open', (page) => world.opened.push(page));
   const press = async (at, wait = 5) => {
     itemCheck.press(at);
     await sleep(wait);
   };
-  return Object.assign(world, { overlay, game, press });
+  return Object.assign(world, { overlay, game, press, itemCheck });
 }
 
 test('a press takes one picture and shows the item in it', async () => {
@@ -80,10 +89,12 @@ test('a press takes one picture and shows the item in it', async () => {
   assert.deepEqual(world.opened, []);
 });
 
-test('a second press opens its offers, without another picture', async () => {
+test('a second press lets the player change the search, and a third one opens it', async () => {
   const world = setUp();
   await world.press(HERE);
   await world.press({ x: HERE.x + 3, y: HERE.y - 2 });
+  assert.deepEqual([world.overlay.mode, world.pictures, world.opened], ['edit', 1, []]);
+  await world.press(THERE); // the cursor is on the panel by now
   assert.deepEqual(world.opened, ['https://trade.example/Mageblood']);
   assert.equal(world.overlay.mode, 'opening');
   assert.equal(world.pictures, 1);
@@ -98,15 +109,48 @@ test('a second press counts before the item has even been read', async () => {
   const world = setUp({ readsFor: 30 });
   await world.press(HERE, 10);
   await world.press(HERE, 60);
-  assert.deepEqual(world.opened, ['https://trade.example/Mageblood']);
-  assert.deepEqual([world.shown.length, world.pictures, world.overlay.mode], [1, 1, 'opening']);
+  assert.deepEqual([world.shown.length, world.pictures, world.overlay.mode], [1, 1, 'edit']);
 });
 
 test('and also after a small move, if it is still the same item', async () => {
   const world = setUp();
   await world.press(HERE);
   await world.press(BESIDE, 60);
-  assert.deepEqual([world.opened.length, world.pictures, world.overlay.mode], [1, 2, 'opening']);
+  assert.deepEqual([world.opened.length, world.pictures, world.overlay.mode], [0, 2, 'edit']);
+});
+
+test('what the player changed goes into the page and the search', async () => {
+  const world = setUp();
+  await world.press(HERE);
+  await world.press(HERE);
+  world.itemCheck.search({ min: 40 });
+  await sleep(5);
+  world.itemCheck.search({ min: 50 }); // before the first one was answered
+  await sleep(50);
+  assert.deepEqual(world.shown.slice(1).map(({ isSearching, total }) => [isSearching, total]), [[true, undefined], [true, undefined], [false, 50]]);
+  assert.deepEqual([world.shown.at(-1).item.name, world.shown.at(-1).kind], ['Mageblood', 'same'], 'everything else is still there');
+  world.itemCheck.change({ min: 60 });
+  await world.press(THERE);
+  assert.deepEqual(world.opened, ['https://trade.example/Test League/Mageblood/60']);
+});
+
+test('the app searches only if the player wants that, and only while the panel is open', async () => {
+  const off = setUp({ offersInPanel: false });
+  await off.press(HERE);
+  await off.press(HERE);
+  off.itemCheck.search({ min: 1 });
+  await sleep(30);
+  assert.equal(off.shown.length, 1);
+
+  const closed = setUp();
+  await closed.press(HERE);
+  await closed.press(HERE);
+  closed.itemCheck.search({ min: 1 });
+  await closed.overlay.hide();
+  await sleep(30);
+  closed.itemCheck.search({ min: 1 });
+  closed.itemCheck.open(null);
+  assert.deepEqual([closed.shown.length, closed.opened.length], [2, 0]);
 });
 
 test('another item gets its own panel', async () => {
