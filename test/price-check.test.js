@@ -414,9 +414,29 @@ test('searches for what the player ticked and typed', async (t) => {
   const last = steps.at(-1);
   assert.deepEqual([last.isEdited, last.isSearching, last.total, last.found.length], [true, false, 23, 20]);
   const [offer] = last.found;
-  assert.deepEqual([offer.inBase, offer.seller, offer.type, offer.itemLevel], [600, 'Seller', 'Mock', 82]);
+  assert.deepEqual([offer.inBase, offer.seller, offer.type, offer.level], [600, 'Seller', 'Mock', 82]);
   assert.deepEqual(offer.mods.find(({ text }) => /Cold/.test(text)), { text: '30% to Cold Resistance', mine: 42, difference: -12 });
   assert.ok(offer.missing.includes('+36 to maximum Life'));
+});
+
+test('every offer has a page with nothing else on it', async (t) => {
+  const offers = () => [
+    { amount: 5, currency: 'exalted', minutes: 9, seller: 'Mira', type: 'Flaming Ruby Ring', base: 'Ruby Ring', itemLevel: 79, mods: ['+30 to Strength'], stats: ['explicit.stat_4080418644', 'explicit.stat_of_next_year'] },
+  ];
+  const { edited, run } = await setUp(t, { offers });
+  const [offer] = (await edited(items.rareRing, () => {})).steps.at(-1).found;
+  assert.match(offer.page, /\/trade2\/search\/poe2\/Test%20League\?q=/);
+  const { query } = searchOn(offer.page);
+  assert.deepEqual([query.type, query.filters.trade_filters.filters, query.filters.type_filters.filters.ilvl], ['Ruby Ring', { account: { input: 'Mira#1234' } }, { min: 79, max: 79 }]);
+  assert.deepEqual(query.stats[0].filters, [{ id: 'explicit.stat_4080418644' }], 'the site refuses searches for what it doesn’t have');
+  assert.deepEqual((await run(items.rareRing)).at(-1).found.map(({ page }) => page), [offer.page], 'also those of the app’s own search');
+});
+
+test('gems are told apart by their level', async (t) => {
+  const offers = () => [{ amount: 5, currency: 'exalted', minutes: 9, type: 'Herald of Thunder', itemLevel: 0, properties: { Level: '19 (Max)', Quality: '+20%' } }];
+  const { run } = await setUp(t, { offers });
+  const [{ level, page }] = (await run(items.gem)).at(-1).found;
+  assert.deepEqual([level, searchOn(page).query.filters.misc_filters.filters.gem_level], [19, { min: 19, max: 19 }]);
 });
 
 test('the player can ask for the very same base', async (t) => {

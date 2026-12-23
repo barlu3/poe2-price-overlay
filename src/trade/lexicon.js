@@ -30,6 +30,7 @@ export class Lexicon {
   #types = new Map(); // name -> { type, isGem }
   #stats = new Map(); // text with # for numbers -> [{ text, literals, stats: [{ id, kind }], values, factor }]
   #totals = new Map();
+  #ids = new Set(); // of all modifiers that the trade site can search for
 
   /** @param names  the content of assets/names.json */
   constructor({ types, gems, uniques, stats, wordings }) {
@@ -40,6 +41,7 @@ export class Lexicon {
       const { key, numbers } = template(text);
       const forms = this.#stats.get(key) ?? this.#stats.set(key, []).get(key);
       const found = ids.map((id) => ({ id, kind: id.split('.')[0] }));
+      for (const id of ids) this.#ids.add(id);
       const same = forms.find((form) => String(form.literals) === String(numbers));
       if (same) same.stats.push(...found);
       else forms.push({ text, literals: numbers, stats: found });
@@ -63,6 +65,11 @@ export class Lexicon {
   learn({ types, uniques }) {
     for (const type of types) if (!this.#types.has(plain(type))) this.#types.set(plain(type), { type, isGem: false });
     for (const { name, type } of uniques) if (!this.#uniques.has(plain(name))) this.#uniques.set(plain(name), [{ name, type }]);
+  }
+
+  /** Whether the trade site has a modifier with this id. It refuses a search with one that it hasn't. */
+  hasStat(id) {
+    return this.#ids.has(id);
   }
 
   /** The id of one of the totals the trade site can add up, such as "# total maximum Life". */

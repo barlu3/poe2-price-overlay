@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readItem } from '../src/trade/item.js';
 import { Lexicon } from '../src/trade/lexicon.js';
-import { buildSearch } from '../src/trade/search.js';
+import { buildForOffer, buildSearch } from '../src/trade/search.js';
 import { traitsOf } from '../src/trade/traits.js';
 import * as items from './items.js';
 import { textOf } from './mock-trade.js';
@@ -102,6 +102,26 @@ test('either id of a modifier that has several will do', () => {
 test('of what is better when lower, asks for no more', () => {
   const trait = { ids: ['explicit.stat_1'], limits: { close: 19 }, isWorse: true };
   assert.deepEqual(buildSearch(read(items.uniqueHelmet), { traits: [trait], by: 'close' }).stats[0].filters, [{ id: 'explicit.stat_1', value: { max: 19 } }]);
+});
+
+test('finds a single offer again, by everything but its price', () => {
+  const offer = { account: 'Mira#1234', name: 'Doom Loop', base: 'Ruby Ring', itemLevel: 82, gemLevel: null, isCorrupted: false, stats: ['explicit.stat_1', 'desecrated.stat_2'] };
+  assert.deepEqual(buildForOffer(offer, read(items.rareRing)), {
+    status: { option: 'securable' },
+    type: 'Ruby Ring',
+    stats: [{ type: 'and', filters: [{ id: 'explicit.stat_1' }, { id: 'desecrated.stat_2' }] }],
+    filters: {
+      trade_filters: { filters: { account: { input: 'Mira#1234' } } },
+      type_filters: { filters: { ilvl: { min: 82, max: 82 }, rarity: { option: 'nonunique' } } },
+      misc_filters: { filters: { corrupted: { option: 'false' } } },
+    },
+  });
+  // The player's helmet is corrupted, and this one isn't.
+  const unique = buildForOffer({ ...offer, name: "Atziri's Disdain", base: 'Gold Circlet' }, read(items.uniqueHelmet));
+  assert.deepEqual([unique.name, unique.type, unique.filters.misc_filters.filters.corrupted.option], ["Atziri's Disdain", 'Gold Circlet', 'false']);
+  const gem = buildForOffer({ ...offer, name: null, base: 'Herald of Thunder', itemLevel: null, gemLevel: 19, stats: [] }, read(items.gem));
+  assert.deepEqual([gem.name, gem.type, gem.stats[0].filters], [undefined, 'Herald of Thunder', []]);
+  assert.deepEqual([gem.filters.misc_filters.filters, gem.filters.type_filters], [{ gem_level: { min: 19, max: 19 } }, undefined]);
 });
 
 test('can ask for offers of the last day only', () => {

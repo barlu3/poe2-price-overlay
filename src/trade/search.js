@@ -48,16 +48,38 @@ export function buildEdited(item, filters, { lines, ...choices }, { isLight = fa
   return assemble(item, parts, { ...choices, isEdited: true });
 }
 
+/**
+ * The query that finds nothing but one offer from an earlier search. That is how to get to its
+ * seller: the trade site has a button for it on every offer, and no other program may press it.
+ *
+ * The price is left out, as the seller may have changed it by now. The modifiers have to be there,
+ * whatever their values: somebody who sells several rare items of the same base and level will hardly
+ * have two with all of the same. Two copies of a unique do have the same, and gems have none, so for
+ * those the page may show more than one. The panel tells the player which price to look for then.
+ * @param offer  from TradeSite.offers()
+ * @param item   the player's, which is of the same kind
+ */
+export function buildForOffer({ account, name, base, itemLevel, gemLevel, isCorrupted, stats }, item) {
+  const exactly = (value) => value !== null && { min: value, max: value };
+  const parts = [
+    { field: ['type', 'ilvl'], limit: exactly(itemLevel) },
+    { field: ['misc', 'gem_level'], limit: exactly(gemLevel) },
+    ...stats.map((id) => ({ ids: [id], limit: false })),
+  ];
+  return assemble({ ...item, name, type: base, corrupted: isCorrupted }, parts, { seller: account, isExactBase: true, isEdited: true });
+}
+
 const LISTED = { day: '1day', days: '3days', week: '1week' };
 
 /**
  * @param parts    [{ filter | ids | field, limit }], where the limit is { min, max } or false
  * @param choices  what firstEdits() lists beside its lines. "isEdited" says that the parts have all
- *                 that the player wants of level and quality
+ *                 that is wanted of level and quality, and "seller" is an account to look at only
  */
-function assemble(item, parts, { listed = 'any', ...choices }) {
+function assemble(item, parts, { listed = 'any', seller, ...choices }) {
   // One offer per seller, or a single one with a dozen copies would decide the price.
-  const filters = { trade_filters: { filters: { collapse: { option: 'true' }, ...(LISTED[listed] && { indexed: { option: LISTED[listed] } }) } } };
+  const from = seller ? { account: { input: seller } } : { collapse: { option: 'true' } };
+  const filters = { trade_filters: { filters: { ...from, ...(LISTED[listed] && { indexed: { option: LISTED[listed] } }) } } };
   const set = (group, name, value) => {
     filters[`${group}_filters`] ??= { filters: {} };
     filters[`${group}_filters`].filters[name] = value;

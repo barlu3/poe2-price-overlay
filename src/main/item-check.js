@@ -3,7 +3,8 @@
 //   picture of the window -> text of the item's tooltip -> prices and a search -> panel
 //
 // A second press over the same item keeps the panel open, so that the player can change the search in
-// it. A third one opens that search on the trade site, in the player's browser.
+// it. A third one opens that search on the trade site, in the player's browser. A button beside each
+// offer does the same with only that offer, to get to its seller from there.
 //
 // One picture per key press and never one by itself. GGG's rules for tools demand that: "Reading
 // from the screen or clipboard may only be performed once per manual key press."
@@ -25,7 +26,7 @@ const STILL = 6;
  */
 export class ItemCheck extends EventEmitter {
   #controller = null;
-  #latest = null; // { number, cursor, item, league, dataset, step, edits, isShown, isPressedAgain }
+  #latest = null; // { number, cursor, item, league, dataset, content, edits, isPressedAgain }
   #count = 0;
 
   /**
@@ -53,8 +54,8 @@ export class ItemCheck extends EventEmitter {
     if (this.overlay.mode === 'edit') return this.open(latest.edits);
     const isOpen = this.overlay.mode === 'check';
     const isStill = latest && Math.hypot(cursor.x - latest.cursor.x, cursor.y - latest.cursor.y) <= STILL;
-    if (isStill && !latest.isShown) latest.isPressedAgain = true; // still being read
-    else if (isStill && isOpen && latest.step?.page) this.#edit();
+    if (isStill && !latest.content) latest.isPressedAgain = true; // still being read
+    else if (isStill && isOpen && latest.content.page) this.#edit();
     else this.#lookUp(cursor, isOpen ? latest.item : null);
   }
 
@@ -65,7 +66,7 @@ export class ItemCheck extends EventEmitter {
     this.#controller?.abort();
     this.#controller = new AbortController();
     const { signal } = this.#controller;
-    const latest = { cursor, number: ++this.#count, item: null, league: null, dataset: null, step: null, edits: null, isShown: false, isPressedAgain: false };
+    const latest = { cursor, number: ++this.#count, item: null, league: null, dataset: null, content: null, edits: null, isPressedAgain: false };
     this.#latest = latest;
     await hidden;
     if (signal.aborted) return;
@@ -74,9 +75,9 @@ export class ItemCheck extends EventEmitter {
     let box = null;
     const show = (content) => {
       if (signal.aborted) return;
-      if (latest.isShown) this.overlay.updateCheck(content);
+      if (latest.content) this.overlay.updateCheck(content);
       else this.overlay.showCheck(bounds, cursor, box, content);
-      latest.isShown = true;
+      latest.content = content;
     };
 
     try {
@@ -112,8 +113,7 @@ export class ItemCheck extends EventEmitter {
       Object.assign(latest, { item, league, dataset });
       const offersInPanel = this.settings.get('offersInPanel');
       const onStep = (step) => {
-        const isSecond = !latest.isShown && (latest.isPressedAgain || isDeepStrictEqual(item, shown));
-        latest.step = step;
+        const isSecond = !latest.content && (latest.isPressedAgain || isDeepStrictEqual(item, shown));
         show({ item, league, number: latest.number, ...step });
         if (isSecond && step.page) this.#edit();
       };
@@ -138,12 +138,17 @@ export class ItemCheck extends EventEmitter {
   /** Searches for what the player put together, instead of anything that is still going on. */
   async search(edits) {
     if (this.overlay.mode !== 'edit' || !this.settings.get('offersInPanel')) return;
-    const { item, league, dataset, step, number } = this.#latest;
+    const latest = this.#latest;
+    const { item, league, dataset } = latest;
     this.change(edits);
     this.#controller.abort();
     this.#controller = new AbortController();
     const { signal } = this.#controller;
-    const show = (more) => !signal.aborted && this.overlay.updateCheck({ item, league, number, ...step, ...more });
+    const show = (more) => {
+      if (signal.aborted) return;
+      latest.content = { ...latest.content, ...more };
+      this.overlay.updateCheck(latest.content);
+    };
     try {
       await this.check.searchEdited(item, edits, { league, dataset, signal, onStep: show });
     } catch (error) {
@@ -156,8 +161,18 @@ export class ItemCheck extends EventEmitter {
   /** @param edits  what the player put together, or null for the app's own search */
   open(edits) {
     if (this.overlay.mode !== 'edit') return;
-    const { item, step, ...where } = this.#latest;
-    this.#open(edits ? this.check.pageFor(item, edits, where) : step.page);
+    const { item, content, ...where } = this.#latest;
+    this.#open(edits ? this.check.pageFor(item, edits, where) : content.page);
+  }
+
+  /**
+   * Opens a single offer, for its button to travel to the seller.
+   * @param id  of an offer in the panel. The page only says which one, never what to open
+   */
+  visit(id) {
+    if (this.overlay.mode !== 'edit') return;
+    const offer = this.#latest.content.found?.find((one) => one.id === id);
+    if (offer?.page) this.#open(offer.page);
   }
 
   #open(page) {

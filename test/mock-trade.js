@@ -11,10 +11,10 @@ const { stats } = JSON.parse(readFileSync(new URL('../assets/names.json', import
 export const textOf = new Map(Object.entries(stats).flatMap(([text, ids]) => ids.map((id) => [id, text])));
 
 /**
- * @param offers  (query) => [{ amount, currency, minutes, mods, runes, properties, name, type,
- *                itemLevel, seller }], all but the first three optional. That's what a search
- *                finds, in any order. "mods" are lines such as "+20 to Strength", and "properties"
- *                looks like { 'Evasion Rating': 254 }
+ * @param offers  (query) => [{ amount, currency, minutes, mods, stats, runes, properties, name, type,
+ *                base, itemLevel, seller }], all but the first three optional. That's what a search
+ *                finds, in any order. "mods" are lines such as "+20 to Strength", "stats" their ids,
+ *                and "properties" looks like { 'Evasion Rating': 254 }
  * @returns { url, requests, close, limit, rule, state, most }: set "limit" to refuse everything with
  *          that wait in seconds, "rule" and "state" to change the allowance and how much of it is
  *          said to be used (see allowance.js for what they mean), or "most" to refuse searches with
@@ -74,7 +74,7 @@ export async function startMockTrade({ port = 0, offers = someOffers } = {}) {
   return mock;
 }
 
-function listing({ id, amount, currency, minutes, mods = [], runes = [], properties = {}, name = '', type = 'Mock', itemLevel = 82, seller = 'Seller' }) {
+function listing({ id, amount, currency, minutes, mods = [], stats = [], runes = [], properties = {}, name = '', type = 'Mock', base = type, itemLevel = 82, seller = 'Seller' }) {
   return {
     id,
     listing: {
@@ -85,12 +85,13 @@ function listing({ id, amount, currency, minutes, mods = [], runes = [], propert
       price: { type: '~price', amount, currency },
     },
     item: {
-      ilvl: itemLevel, name, typeLine: type, baseType: type, identified: true,
+      ilvl: itemLevel, name, typeLine: type, baseType: base, identified: true,
       // The second part of a value says in which colour to show it.
       properties: [{ name: 'Mock', values: [] }, ...Object.entries(properties).map(([name, value]) => ({ name: marked(name), values: [[String(value), 1]] }))],
       // The site is moving from texts to objects, and sends both.
       explicitMods: mods.map((text, i) => (i % 2 ? marked(text) : { description: marked(text), hash: 'mock' })),
       ...(runes.length && { runeMods: runes.map(marked) }),
+      extended: { hashes: Object.groupBy(stats.map((stat, i) => [stat, [i]]), ([stat]) => stat.split('.')[0]) },
     },
   };
 }
@@ -111,14 +112,16 @@ const SHOWN_AS = { ar: 'Armour', ev: 'Evasion Rating', es: 'Energy Shield' };
 /** 23 offers from 2 to 8 divine, listed over the last two days. The dearer ones have more of what was asked for. */
 export function someOffers({ stats: groups, filters }) {
   // Some modifiers have two ids, and an offer has only one of them.
-  const asked = [...new Map(groups.flatMap(({ filters }) => filters).map((filter) => [textOf.get(filter.id), filter])).values()];
+  const asked = [...new Map(groups.flatMap(({ filters }) => filters).map(({ id, value }) => [textOf.get(id), value]))]
+    .map(([text, value]) => ({ text: ADDS_TO[text] ?? text, value }));
   return Array.from({ length: 23 }, (_, i) => {
     const more = (value) => (value?.min ?? 1) * (1 + i / 40);
     return {
       amount: 2 + Math.floor(i / 4),
       currency: 'divine',
       minutes: ((i * 37) % 23) * 120 + 3,
-      mods: asked.map(({ id, value }) => (ADDS_TO[textOf.get(id)] ?? textOf.get(id)).replaceAll('#', Math.round(more(value)))),
+      mods: asked.map(({ text, value }) => text.replaceAll('#', Math.round(more(value)))),
+      stats: asked.map(({ text }) => stats[text][0]),
       properties: Object.fromEntries(
         Object.entries(filters.equipment_filters?.filters ?? {}).map(([filter, value]) => [SHOWN_AS[filter] ?? 'Mock', Math.round(more(value))]),
       ),
