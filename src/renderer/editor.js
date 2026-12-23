@@ -1,6 +1,7 @@
 // The panel beside an item once the player wants to change something in it: every modifier with a
-// tick and the least and the most it may have, a button to search again, and all offers, each with
-// its details beside the panel while the mouse is on it.
+// tick and the least and the most it may have, a button to search again, and all offers. Each shows
+// its details beside the panel while the mouse is on it. A click keeps them there, with the way to
+// the seller.
 //
 // The layout follows the price check of Exiled Exchange 2:
 // https://github.com/Kvan7/Exiled-Exchange-2
@@ -9,7 +10,7 @@ import { displayHotkey } from '../shared/hotkey.js';
 import { formatPrice, pickUnit } from '../shared/pricing.js';
 import { formatAge } from '../trade/estimate.js';
 import { amountTag, comparison, daily, headline, listOf, note, percent, place, title, when } from './check.js';
-import { h } from './dom.js';
+import { h, svg } from './dom.js';
 
 const CLOSENESS = {
   wide: ['Loose', 'Allows much lower rolls: 60% of yours, or 30% of the range less on uniques'],
@@ -29,6 +30,7 @@ let edits = null;
 let isTouched = false;
 let showsAll = false;
 let shownForm = null; // what the form was built from
+let pinned = null; // the id of the offer that was clicked
 let latest = null; // the arguments of the last call
 
 export function renderEditor(root, view, data, settings) {
@@ -37,7 +39,7 @@ export function renderEditor(root, view, data, settings) {
   if (check.number !== number || !root.querySelector('.editor')) {
     // Once closed it starts over, even for the same item.
     number = check.number;
-    [edits, isTouched, showsAll, shownForm] = [null, false, false, null];
+    [edits, isTouched, showsAll, shownForm, pinned] = [null, false, false, null, null];
     root.dataset.rarity = check.item.rarity;
     root.replaceChildren(
       title(check.item),
@@ -72,7 +74,6 @@ function changed({ rebuild = false } = {}) {
 function submit(event) {
   event.preventDefault();
   if (!latest.settings.offersInPanel) return openSite();
-  hideOffer();
   bridge.send('searchOffers', edits);
 }
 
@@ -231,7 +232,11 @@ function renderResults() {
   const { root, view, data, settings } = latest;
   const { found, kind, seen, item } = view.check;
   const results = root.querySelector('.results');
-  hideOffer();
+  // The list comes again as more offers arrive. That must not close the one the player clicked.
+  if (!found?.some(({ id }) => id === pinned)) {
+    pinned = null;
+    hideOffer();
+  }
   if (!found?.length) {
     const one = !item.candidates && !settings.offersInPanel && seen[0];
     return results.replaceChildren(...(one ? [listOf('Cheapest offer each day', daily(one, data.dataset, settings.reference))] : []));
@@ -249,53 +254,119 @@ function renderResults() {
       'table',
       {},
       h('thead', {}, h('tr', {}, ...heads.map(([name, text, tip]) => h('th', { class: name, 'data-tip': tip }, text)))),
-      h('tbody', {}, ...found.map((offer) => offerRow(item.rarity === 'gem' ? { ...offer, itemLevel: gemLevel(offer) } : offer, kind, canCompare))),
+      h('tbody', {}, ...found.map((offer) => offerRow(offer, kind, canCompare))),
     ),
   );
 }
 
-const gemLevel = ({ properties }) => properties.map((text) => text.match(/^Level: (\d+)/)?.[1]).find(Boolean) ?? null;
-
 function offerRow(offer, kind, canCompare) {
   const { dataset } = latest.data;
-  const { amount, name, picture, match, itemLevel, listedAt, seller, inBase } = offer;
+  const { id, amount, name, picture, match, level, listedAt, seller, inBase } = offer;
   // For prices in an unusual currency, what they come to in the usual one.
   const unit = inBase && pickUnit(inBase, dataset.refs, latest.settings.reference);
   const converted = unit && unit.short !== name ? `≈ ${formatPrice(inBase / unit.inBase)} ${unit.short}` : '';
   const row = h(
     'tr',
-    { tabindex: 0, onpointerenter: () => showOffer(offer, row), onpointerleave: hideOffer, onfocus: () => showOffer(offer, row), onblur: hideOffer },
+    {
+      class: id === pinned && 'pinned',
+      tabindex: 0,
+      onpointerenter: () => peek(offer, row),
+      onpointerleave: () => peek(null),
+      onfocus: () => peek(offer, row),
+      onblur: () => peek(null),
+      onclick: () => pin(offer, row),
+      onkeydown(event) {
+        if (event.key !== 'Enter') return;
+        event.preventDefault(); // it would press the button as well
+        pin(offer, row);
+        document.querySelector('#offer .main')?.focus();
+      },
+    },
     h('td', {}, amountTag(amount, name, picture), converted && when(converted)),
     canCompare && h('td', { class: match >= 0.95 && kind !== 'rolls' ? 'good' : '' }, match === null ? '–' : percent(match)),
-    h('td', {}, itemLevel ?? '–'),
+    h('td', {}, level ?? '–'),
     h('td', {}, formatAge(Date.now() - listedAt)),
     h('td', { class: 'seller' }, seller ?? ''),
   );
   return row;
 }
 
+/** Shows an offer while the mouse is on it, unless one has been clicked. */
+function peek(offer, row) {
+  if (pinned) return;
+  if (offer) showOffer(offer, row);
+  else hideOffer();
+}
+
+/** Keeps an offer open. The mouse has to leave its row to get to the button beside the panel. */
+function pin(offer, row) {
+  releaseOffer();
+  pinned = offer.id;
+  row.classList.add('pinned');
+  showOffer(offer, row);
+}
+
+/** @returns whether there was an offer that had been clicked */
+export function releaseOffer() {
+  if (!pinned) return false;
+  pinned = null;
+  latest.root.querySelector('.pinned')?.classList.remove('pinned');
+  hideOffer();
+  return true;
+}
+
 /** The item of an offer, with what the player's one has of the same beside every modifier. */
-function showOffer({ title: itsName, type, seller, itemLevel, isCorrupted, properties, mods, missing, match }, row) {
+function showOffer({ id, page, title: itsName, type, seller, level, isCorrupted, properties, mods, missing, match }, row) {
   const { view } = latest;
   const { item, kind } = view.check;
   const root = document.getElementById('offer');
+  const isPinned = id === pinned;
   root.dataset.rarity = item.rarity;
+  root.classList.toggle('pinned', isPinned);
   root.replaceChildren(
     ...[
       title({ name: offerName(itsName, item), type: type || item.type }),
-      h('p', { class: 'note' }, [seller && `Sold by ${seller}`, itemLevel && `${item.rarity === 'gem' ? '' : 'item '}level ${itemLevel}`, isCorrupted && 'corrupted', kind === 'similar' && comparison(match, kind) && `overall ${comparison(match, kind)}`].filter(Boolean).join('  ·  ')),
-      properties.length > 0 && h('ul', { class: 'properties' }, ...properties.map((text) => h('li', {}, text))),
-      mods.length > 0 &&
-        h(
-          'ul',
-          { class: 'mods' },
-          ...mods.map(({ text, mine, difference }) => h('li', {}, h('span', {}, text), h('span', { class: mine === null ? 'when' : difference > 0 ? 'better' : difference < 0 ? 'worse' : 'when' }, mine === null ? (item.rarity === 'gem' ? '' : 'not on yours') : difference === 0 ? 'same as yours' : `yours ${formatNumber(mine)}`))),
-        ),
-      missing.length > 0 && h('section', {}, h('h2', {}, 'Only on yours'), h('ul', {}, ...missing.map((text) => h('li', {}, text)))),
+      isPinned && h('button', { type: 'button', class: 'close', 'aria-label': 'Close this offer', onclick: releaseOffer }, svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d: 'm6 6 12 12M18 6 6 18' }))),
+      h(
+        'div',
+        { class: 'details' },
+        h('p', { class: 'note' }, [seller && `Sold by ${seller}`, level && `${item.rarity === 'gem' ? '' : 'item '}level ${level}`, isCorrupted && 'corrupted', kind === 'similar' && comparison(match, kind) && `overall ${comparison(match, kind)}`].filter(Boolean).join('  ·  ')),
+        properties.length > 0 && h('ul', { class: 'properties' }, ...properties.map((text) => h('li', {}, text))),
+        mods.length > 0 &&
+          h(
+            'ul',
+            { class: 'mods' },
+            ...mods.map(({ text, mine, difference }) => h('li', {}, h('span', {}, text), h('span', { class: mine === null ? 'when' : difference > 0 ? 'better' : difference < 0 ? 'worse' : 'when' }, mine === null ? (item.rarity === 'gem' ? '' : 'not on yours') : difference === 0 ? 'same as yours' : `yours ${formatNumber(mine)}`))),
+          ),
+        missing.length > 0 && h('section', {}, h('h2', {}, 'Only on yours'), h('ul', {}, ...missing.map((text) => h('li', {}, text)))),
+      ),
+      page && (isPinned ? wayTo(id) : h('p', { class: 'source' }, 'Click to travel to the seller’s hideout')),
     ].filter(Boolean),
   );
   root.hidden = false;
   beside(root, latest.root.getBoundingClientRect(), row.getBoundingClientRect(), view.area);
+}
+
+/**
+ * How to get to the seller of an offer. The trade site has a button that takes the player's character
+ * there. This app may not press it: that takes the player's login, and GGG allows it to no other
+ * program. So it goes as far as the page with that button on it.
+ */
+function wayTo(id) {
+  const button = h(
+    'button',
+    {
+      type: 'button',
+      class: 'main',
+      onclick() {
+        button.disabled = true;
+        button.textContent = 'Opening the trade site…';
+        bridge.send('visitSeller', id);
+      },
+    },
+    'Open this offer on the trade site',
+  );
+  return h('section', { class: 'visit' }, h('h2', {}, 'Travel to the seller’s hideout'), button, h('p', {}, 'Press “Travel to Hideout” there and go back to the game. That button only shows if you are signed in. If the page finds nothing, the item was just sold.'));
 }
 
 /** All copies of a unique have the same name, so the title has it already. Rares are told apart by theirs. */

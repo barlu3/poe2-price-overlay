@@ -46,6 +46,7 @@ tools that build the installer, not in the app.
 | **Ctrl+D** over an item | Its value, beside its description. Moving the cursor away closes it |
 | **Ctrl+D** again | The panel stays open and takes clicks: choose the modifiers, change their rolls, search |
 | **Ctrl+D** once more | Your browser opens the trade site with that search, cheapest first |
+| A click on an offer in the panel | It stays open beside the panel, with the way to its seller's hideout |
 | **Ctrl+G** over an item | Small price card next to the cursor. Clicks still go to the game |
 | **Ctrl+G** again | Full table with that item and its stack size filled in |
 | **Ctrl+G** over nothing | Full table, ready to search |
@@ -102,6 +103,25 @@ than yours, red is worse.
 
 If the trade site in your browser calls a search too complex, sign in there. It allows bigger
 searches then.
+
+### Going to a seller's hideout
+
+1. Click an offer in the panel. It stays open, so you can compare it with your item in peace. Esc or
+   its cross closes it again.
+2. Click **Open this offer on the trade site**. Your browser shows only that one.
+3. Press **Travel to Hideout** there and go back to the game.
+
+- The site shows that button only if you are signed in. Use the account you are playing on.
+- If the page finds nothing, the item was sold or taken down in the meantime.
+- With live offers switched off, there are no offers in the panel. **Open trade site** gets you to a
+  list of them, and each has the same button.
+
+**Why the app doesn't press that button itself:** the site lets only signed-in players travel, so the
+app would have to use your login. GGG doesn't allow other programs to do that. The author of another
+overlay built it and [took it out the same day](https://github.com/Maselkov/poe-waytrade/pull/69),
+saying that GGG had locked an account over it. Path of Building
+[only links to the offer](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/issues/1667)
+as well.
 
 ### Estimates from live offers (off by default)
 
@@ -265,7 +285,8 @@ and this keeps the page itself without any network access except for item icons.
   whose code shows how the trade site is asked, and whose price check window is the model for
   changing the search in the panel
 - [poe2-price-check](https://github.com/Manu-Zaser/poe2-price-check) by Manuel Zatschkowitsch, for
-  the list of modifiers that carry the price (MIT, see `src/trade/traits-license.txt`)
+  the list of modifiers that carry the price (MIT, see `src/trade/traits-license.txt`), and for how a
+  link shows only one seller's offers
 - [electron-overlay-window](https://github.com/SnosMe/electron-overlay-window) and
   [uiohook-napi](https://github.com/SnosMe/uiohook-napi)
 

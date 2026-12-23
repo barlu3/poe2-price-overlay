@@ -140,25 +140,37 @@ export class TradeSite {
 
 const busy = (wait) => new TradeError(`The trade site allows no more searches for ${Math.ceil(wait / 1000)} seconds.`);
 
+// The kinds of modifiers that differ between two copies of an item, as the site calls them.
+const ROLLED = ['explicit', 'fractured', 'desecrated', 'crafted'];
+
 /**
- * @returns { amount, currency, listedAt, seller, name, type, itemLevel, isCorrupted,
- *            properties: ["Evasion Rating: 637"], mods: [{ text: "+80 to maximum Life", source }] },
- *            with the sources of readItem()
+ * @returns { id, amount, currency, listedAt, account, seller, name, type, base, itemLevel, gemLevel,
+ *            isCorrupted, properties: ["Evasion Rating: 637"],
+ *            mods: [{ text: "+80 to maximum Life", source }], stats: ["explicit.stat_3299347043"] }
+ *   account  "Name#1234", where the number only tells apart people with the same name ("seller")
+ *   type     "Flaming Ruby Ring of the Lynx" for a magic item, where "base" is just "Ruby Ring"
+ *   mods     with the sources of readItem()
+ *   stats    the ids of the rolled ones
  */
-function readOffer({ listing: { price, indexed, account }, item }) {
+function readOffer({ id, listing: { price, indexed, account }, item }) {
   // Most mods are objects by now, and some are still just their text.
   const mods = (source, ...lists) => lists.flatMap((list) => list ?? []).map((mod) => ({ text: withoutLinks(mod.description ?? mod), source }));
+  const properties = (item.properties ?? []).filter(({ values }) => values?.length).map(({ name, values }) => `${withoutLinks(name)}: ${values.map(([value]) => value).join(', ')}`);
   return {
+    id,
     amount: price.amount,
     currency: price.currency,
     listedAt: Date.parse(indexed),
-    // "Name#1234", where the number only tells apart people with the same name.
+    account: account?.name ?? null,
     seller: account?.name?.replace(/#\d+$/, '') ?? null,
     name: item.name || null,
     type: withoutLinks(item.typeLine ?? item.baseType ?? ''),
+    base: withoutLinks(item.baseType ?? item.typeLine ?? ''),
     itemLevel: item.ilvl > 0 ? item.ilvl : null,
+    gemLevel: Number(properties.map((text) => text.match(/^Level: (\d+)/)?.[1]).find(Boolean)) || null,
     isCorrupted: Boolean(item.corrupted),
-    properties: (item.properties ?? []).filter(({ values }) => values?.length).map(({ name, values }) => `${withoutLinks(name)}: ${values.map(([value]) => value).join(', ')}`),
+    properties,
+    stats: ROLLED.flatMap((kind) => item.extended?.hashes?.[kind] ?? []).map(([stat]) => stat),
     mods: [
       ...mods('implicit', item.implicitMods),
       ...mods('explicit', item.explicitMods, item.fracturedMods, item.desecratedMods, item.craftedMods),

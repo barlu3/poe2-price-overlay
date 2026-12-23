@@ -7,7 +7,7 @@ import { explainMissing, findItem, formatPrice, formatRate, priceIn, quote, sear
 import { renderCard } from './card.js';
 import { renderCheck } from './check.js';
 import { h, hideTip, icon } from './dom.js';
-import { hideOffer, renderEditor } from './editor.js';
+import { hideOffer, releaseOffer, renderEditor } from './editor.js';
 import { OLD_DATA_HOURS, dataAge, priceTag, timeOf, trend } from './parts.js';
 
 const $ = (id) => document.getElementById(id);
@@ -389,7 +389,7 @@ $('show-log').addEventListener('click', () => bridge.send('showLog'));
 $('offers-in-panel').addEventListener('change', ({ target }) => bridge.send('setOffersInPanel', target.checked));
 
 document.addEventListener('keydown', (event) => {
-  if (view.mode === 'edit' && event.key === 'Escape') bridge.send('close');
+  if (view.mode === 'edit' && event.key === 'Escape' && !releaseOffer()) bridge.send('close');
   if (view.mode !== 'table') return;
   if (choosingHotkey) return chooseHotkey(event);
 

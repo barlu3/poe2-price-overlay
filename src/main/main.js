@@ -283,6 +283,7 @@ function start() {
     changeSearch: (edits) => itemCheck.change(edits),
     searchOffers: (edits) => itemCheck.search(edits),
     openOffers: (edits) => itemCheck.open(edits),
+    visitSeller: (id) => itemCheck.visit(id),
     openSite: () => shell.openExternal(SITE),
     showLog: () => shell.showItemInFolder(log.file),
     quit: () => app.quit(),

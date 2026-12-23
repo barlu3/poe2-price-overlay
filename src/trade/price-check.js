@@ -18,7 +18,7 @@ import { canChooseBase, describeFilters, filtersOf, firstEdits } from './filters
 import { readItem, readOffered } from './item.js';
 import { Lexicon } from './lexicon.js';
 import { pageFor } from './page.js';
-import { buildEdited, buildSearch } from './search.js';
+import { buildEdited, buildForOffer, buildSearch } from './search.js';
 import { TooComplexError, TradeError } from './site.js';
 import { compare, isRolled, rangesOf, rollsOf, traitOf, traitsOf } from './traits.js';
 
@@ -98,10 +98,11 @@ export class PriceCheck {
    *                      "match" is the average place of a unique's rolls, or how a similar item
    *                      compares: 0.9 is about a tenth worse. "sample" says which offers these are:
    *                      "all" there are, the cheapest listed "today", or the "cheapest" of any age
-   *   { found }          all offers the app has seen, cheapest first, with more about each: { inBase,
-   *                      seller, title, type, itemLevel, isCorrupted, properties, mods, missing }.
-   *                      "mods" are [{ text, mine }] with what the player's item has of the same, and
-   *                      "missing" is what only that one has
+   *   { found }          all offers the app has seen, cheapest first, with more about each: { id,
+   *                      page, inBase, seller, title, type, level, isCorrupted, properties, mods,
+   *                      missing }. "page" is the address of a search that finds only this offer,
+   *                      "mods" are [{ text, mine }] with what the player's item has of the same,
+   *                      and "missing" is what only that one has
    *   { isShort }        something was left out because the site allows only so many searches
    *   { problem }        why the trade site gave no answer
    */
@@ -171,7 +172,7 @@ export class PriceCheck {
           .slice(0, SHOWN)
           .sort((a, b) => b.listedAt - a.listedAt)
           .map((offer) => this.#describe(offer, dataset)),
-        found: this.#list(best.offers, item, dataset),
+        found: this.#list(best.offers, item, { league, dataset }),
       });
     } catch (error) {
       if (signal?.aborted || !(error instanceof TradeError)) throw error;
@@ -218,7 +219,7 @@ export class PriceCheck {
         const more = await this.#read(result, item, how, { part, signal });
         if (!more.length) break;
         offers.push(...more);
-        advance({ total: result.total, isLoose, found: this.#list(offers, item, dataset) });
+        advance({ total: result.total, isLoose, found: this.#list(offers, item, { league, dataset }) });
       }
       advance({ total: result.total, isLoose, isSearching: false });
     } catch (error) {
@@ -324,13 +325,13 @@ export class PriceCheck {
   }
 
   /** Offers with all there is to say about them, cheapest first, as far as the prices can be compared. */
-  #list(offers, item, dataset) {
+  #list(offers, item, { league, dataset }) {
     const own = new Map();
     // What stands in the description of a gem is the same on all of them.
     const ownMods = item.rarity === 'gem' ? [] : item.mods;
     for (const { text, values } of ownMods) own.set(text, (own.get(text) ?? 0) + (average(values) ?? 0));
     return offers.map((offer) => {
-      const { seller, name, type, itemLevel, isCorrupted, properties } = offer;
+      const { id, seller, name, type, gemLevel, itemLevel, isCorrupted, properties } = offer;
       const has = new Set();
       const mods = offer.mods.map(({ text }) => {
         const known = this.#lexicon.findStat(text);
@@ -342,8 +343,15 @@ export class PriceCheck {
       });
       const missing = ownMods.filter((mod) => !has.has(mod.text)).map((mod) => traitOf(mod)).map(({ inWords, value }) => inWords(value));
       const rate = this.#worth(offer.currency, dataset);
-      return { ...this.#describe(offer, dataset), inBase: rate && rate * offer.amount, seller, title: name, type, itemLevel, isCorrupted, properties, mods, missing };
+      return { ...this.#describe(offer, dataset), id, page: this.#pageOf(offer, item, league), inBase: rate && rate * offer.amount, seller, title: name, type, level: gemLevel ?? itemLevel, isCorrupted, properties, mods, missing };
     });
+  }
+
+  /** Where the player's browser shows this one offer, or null if the site didn't say whose it is. */
+  #pageOf(offer, item, league) {
+    if (!offer.account) return null;
+    const stats = offer.stats.filter((id) => this.#lexicon.hasStat(id));
+    return pageFor(this.#base, league, stats.length, (count) => buildForOffer({ ...offer, stats: stats.slice(0, count) }, item));
   }
 
   /** One unit of a currency in the unit of all exchange prices, or null if nobody trades it. */

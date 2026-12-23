@@ -9,6 +9,8 @@ const BESIDE = { x: 512, y: 308 }; // farther than a hand shakes, but still on t
 const THERE = { x: 900, y: 300 };
 const BOX = { x: 100, y: 50, width: 400, height: 300 };
 
+const offer = (id) => ({ id: `offer ${id}`, page: `https://trade.example/offers/${id}` });
+
 /** The real ItemCheck between stand-ins. "under" is what the reader finds under the cursor. */
 function setUp({ under = 'Mageblood', league = 'Test League', readsFor = 0, offersInPanel = true } = {}) {
   const world = { under, readsFor, pictures: 0, shown: [], opened: [], log: [], hasLeft: false, isBlack: false };
@@ -57,12 +59,12 @@ function setUp({ under = 'Mageblood', league = 'Test League', readsFor = 0, offe
     async searchEdited({ name }, { min }, { signal, onStep }) {
       onStep({ isEdited: true, isSearching: true });
       await sleep(20);
-      onStep({ isEdited: true, isSearching: false, total: min, wasAborted: signal.aborted });
+      onStep({ isEdited: true, isSearching: false, total: min, wasAborted: signal.aborted, found: [offer(min)] });
     },
     identify: ([{ text }]) => (text === 'Gibberish' ? null : { name: text, properties: {} }),
     async run({ name }, { signal, onStep }) {
       if (name === 'Divine Orb') return onStep({ traded: { price: 300 } });
-      onStep({ kind: 'same', page: `https://trade.example/${name}` });
+      onStep({ kind: 'same', page: `https://trade.example/${name}`, found: [offer('first')] });
       if (name !== 'Slow') return;
       await sleep(20);
       onStep({ kind: 'same', page: `https://trade.example/${name}`, wasAborted: signal.aborted });
@@ -132,6 +134,32 @@ test('what the player changed goes into the page and the search', async () => {
   world.itemCheck.change({ min: 60 });
   await world.press(THERE);
   assert.deepEqual(world.opened, ['https://trade.example/Test League/Mageblood/60']);
+});
+
+test('an offer in the panel leads to its own page', async () => {
+  const world = setUp();
+  await world.press(HERE);
+  world.itemCheck.visit('offer first');
+  assert.deepEqual(world.opened, [], 'the game still gets the clicks');
+  await world.press(HERE);
+  world.itemCheck.visit('offer second');
+  assert.deepEqual(world.opened, [], 'there is none like that');
+  world.itemCheck.visit('offer first');
+  assert.deepEqual([world.opened, world.overlay.mode], [['https://trade.example/offers/first'], 'opening']);
+  world.itemCheck.visit('offer first');
+  assert.equal(world.opened.length, 1, 'once is enough');
+});
+
+test('so do those of the player’s own search, once they are there', async () => {
+  const world = setUp();
+  await world.press(HERE);
+  await world.press(HERE);
+  world.itemCheck.search({ min: 40 });
+  await sleep(40);
+  world.itemCheck.visit('offer first');
+  assert.deepEqual(world.opened, [], 'the list has changed');
+  world.itemCheck.visit('offer 40');
+  assert.deepEqual(world.opened, ['https://trade.example/offers/40']);
 });
 
 test('the app searches only if the player wants that, and only while the panel is open', async () => {
