@@ -52,9 +52,10 @@ export async function startMockTrade({ port = 0, offers = someOffers } = {}) {
       }
       const isToday = query.filters.trade_filters.filters.indexed?.option === '1day';
       const worth = ({ amount, currency }) => amount * ({ divine: 300, chaos: 7 }[currency] ?? 1);
+      const now = Date.now(); // the same for all, or offers of the same age would come in any order
       const entries = offers(query)
         .filter(({ minutes }) => !isToday || minutes < 24 * 60)
-        .map((offer) => ({ ...offer, id: Math.random().toString(16).slice(2) }))
+        .map((offer) => ({ ...offer, listedAt: now - offer.minutes * MINUTE, id: Math.random().toString(16).slice(2) }))
         .sort((a, b) => worth(a) - worth(b));
       for (const entry of entries) listings.set(entry.id, entry);
       const id = `q${found.size + 1}`;
@@ -74,12 +75,12 @@ export async function startMockTrade({ port = 0, offers = someOffers } = {}) {
   return mock;
 }
 
-function listing({ id, amount, currency, minutes, mods = [], stats = [], runes = [], properties = {}, name = '', type = 'Mock', base = type, itemLevel = 82, seller = 'Seller' }) {
+function listing({ id, amount, currency, listedAt, mods = [], stats = [], runes = [], properties = {}, name = '', type = 'Mock', base = type, itemLevel = 82, seller = 'Seller' }) {
   return {
     id,
     listing: {
       method: 'psapi',
-      indexed: new Date(Date.now() - minutes * MINUTE).toISOString(),
+      indexed: new Date(listedAt).toISOString(),
       fee: 1200,
       account: { name: `${seller}#1234`, online: { league: 'Mock' } },
       price: { type: '~price', amount, currency },
