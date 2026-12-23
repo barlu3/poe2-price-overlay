@@ -97,12 +97,16 @@ After the second **Ctrl+D** every modifier of the item has a line with a tick, a
 - **Open trade site** shows the result in your browser. **Search** shows it in the panel, but only with
   [live offers](#estimates-from-live-offers-off-by-default) switched on.
 
-The offers in the panel have their price, how good they are compared to yours, item level, age and
-seller. Point at one to see its whole item, with your own roll beside each modifier: green is better
-than yours, red is worse.
+The offers in the panel have their price, match, item level, age and seller. Point at one to see its
+whole item, with your own roll beside each modifier: green is better than yours, red is worse.
+
+**Match** is how much of what counts on your item an offer has as well, and green means about as
+good. It says nothing about what only the offer has. A ring with 24% rarity and 36% resistances is no
+replacement for one with 96% resistances, although somebody else may pay more for it.
 
 If the trade site in your browser calls a search too complex, sign in there. It allows bigger
-searches then.
+searches then. When that happens to the panel, which is never signed in, the app adds up the totals
+itself. It goes through up to 50 of the cheapest offers and shows those that have what you asked for.
 
 ### Going to a seller's hideout
 
@@ -137,11 +141,13 @@ This is how it gets from the rolls to a value:
 
 1. It sorts the modifiers by how much they matter for the price. That depends on what they are and
    how high they rolled. Life, resistances, damage and defences are added up first, as buyers do.
+   Crafted modifiers count like all others.
 2. It searches for items of the same kind that have the important ones at least 80% as high. Of
    several resistances, only the highest has to match. If there are more than 30 such items, it asks
    for higher rolls and more of the modifiers. If there are fewer than 3, it asks for less.
-3. It compares the 20 cheapest of them with the item, modifier by modifier, and keeps those that are
-   at most 10% worse overall.
+3. It compares the 20 cheapest of them with the item, modifier by modifier, and keeps those that
+   match by at least 80%. For jewels, relics, charms and tablets it is 90%, as they have so few
+   modifiers.
 4. The value is the middle one of the three cheapest that are left. If fewer than eight items came up
    at all, it is the cheapest one. Of so few, most are only still there because they cost too much.
 
@@ -150,13 +156,18 @@ With uniques it works the same way, by where each roll is between the worst and 
 | The panel says | When | How far off, in tests |
 | --- | --- | --- |
 | Good estimate | Uniques whose rolls the app knows | Half of them less than 1.4 times too high or low |
-| Rough estimate | Rare and magic items | Half of them less than 1.8 times, one in ten more than 3.5 times |
-| Very rough estimate | Fewer than three offers are as good, or they are only loosely similar | Half of them less than 2.6 times |
+| Rough estimate | Rare and magic items | Half of them less than 1.8 times, one in ten more than 4 times |
+| Very rough estimate | Fewer than three offers are as good, or they are only loosely similar | Half of them less than 2.3 times |
 | over 5 div | None of the offers is as good, so it is worth more than that | |
 
 **The tests used made-up markets**, in which the true value of every item is known. The real one may
 behave differently, so take the value of a rare item as a starting point. The app doesn't know which
 modifiers go well together, and it leaves out runes, since those could be put on any other item.
+
+One cheap offer proves little. Pricing a whole stash tab at 1 Exalted Orb is
+[common advice](https://vulkk.com/2024/12/19/path-of-exile-2-trading-everything-you-need-to-know/), so
+a low price can also mean that nobody looked at the item. That is why the value comes from three
+offers.
 
 It is off because GGG's [rules for tools](https://www.pathofexile.com/developer/docs) don't allow it:
 

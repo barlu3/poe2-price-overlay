@@ -44,6 +44,19 @@ test('reads a rare item whose base is not on the list, and its rune', () => {
   assert.equal(mods(item, 'explicit').length, 6);
 });
 
+test('a crafted modifier belongs to the item, though it is as pale as a rune', () => {
+  const ring = read(items.craftedRing);
+  assert.deepEqual(mods(ring, 'implicit'), [['#% to Cold Resistance', 30]]);
+  assert.deepEqual(mods(ring, 'explicit').at(-1), ['#% to Cold Resistance', 32]);
+  assert.deepEqual([mods(ring, 'explicit').length, mods(ring, 'added').length], [6, 0]);
+
+  const [last, ...others] = items.craftedRing.toReversed();
+  const only = read([...others.toReversed().slice(0, 5), { ...last, startsSection: true }]);
+  assert.deepEqual([mods(only, 'implicit').length, mods(only, 'explicit').length], [1, 1], 'also if nothing else was rolled');
+  const above = others.toReversed().toSpliced(4, 0, { ...last, startsSection: true });
+  assert.deepEqual(mods(read(above), 'added'), [['#% to Cold Resistance', 32]], 'runes stand above the rest');
+});
+
 test('reads currency, gems, waystones, plain and magic items', () => {
   const currency = read(items.currency);
   assert.equal(currency.type, "Gemcutter's Prism");
@@ -65,14 +78,17 @@ test('reads currency, gems, waystones, plain and magic items', () => {
 
 test('keeps the modifiers it doesn’t know, but not instructions or specks', () => {
   const like = (colour, text) => ({ ...items.rareRing.at(-1), colour, text });
+  const above = items.rareRing.findIndex(({ text }) => text.endsWith('to fire resistance'));
   const item = read([
-    ...items.rareRing,
+    ...items.rareRing.slice(0, above),
+    { ...like('pale', '20% increased gizmo speed from a rune'), startsSection: true }, // could be put on any other ring as well
+    ...items.rareRing.slice(above),
     like('magic', '20% increased gizmo speed of the next league'),
     like('magic', 'y'),
     like('neutral', 'right click to do something with this ring'),
-    like('pale', '20% increased gizmo speed from a rune'), // could be put on any other ring as well
+    like('pale', '20% increased gizmo speed that somebody crafted'),
   ]);
-  assert.deepEqual(item.unread, ['20% increased gizmo speed of the next league']);
+  assert.deepEqual(item.unread, ['20% increased gizmo speed of the next league', '20% increased gizmo speed that somebody crafted']);
   assert.equal(item.mods.length, read(items.rareRing).mods.length);
 });
 

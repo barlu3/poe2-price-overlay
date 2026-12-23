@@ -1,7 +1,7 @@
 {
   "name": "poe2-price-overlay",
   "productName": "PoE2 Price Overlay",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "Overlay that shows what Path of Exile 2 items are worth on the trade site and the Currency Exchange",
   "author": "Luke Baring",
   "private": true,

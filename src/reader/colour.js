@@ -23,7 +23,7 @@ export function inkOf({ width, v, colourAt }, { left, right, top, bottom }) {
 const COLOURS = {
   neutral: [1, 1, 0.98], // white for normal items and values, grey for labels
   magic: [0.65, 0.65, 1], // magic items, and most modifiers
-  pale: [0.92, 0.99, 1], // modifiers that were added to an item
+  pale: [0.92, 0.99, 1], // runes. Enchantments and crafted modifiers are [0.76, 0.9, 1], which is nearest to this as well
   rare: [1, 0.98, 0.42],
   unique: [1, 0.53, 0.14],
   currency: [1, 0.93, 0.76],

@@ -82,8 +82,8 @@ const FLAGS = { corrupted: 'corrupted', 'twice corrupted': 'corrupted', mirrored
  *   { rarity, name, type, category, properties: { quality: 20, ... }, corrupted, unidentified, ...,
  *     mods: [{ text, stats, values, source }], unread: [text] }
  *   The source of a modifier is "implicit" (comes with the kind of item), "added" (a rune or
- *   enchantment) or "explicit" (all others). "unread" has the modifiers that the list doesn't know,
- *   apart from added ones
+ *   enchantment) or "explicit" (all others, crafted ones as well). "unread" has the modifiers that
+ *   the list doesn't know, apart from added ones
  */
 export function readItem(lines, lexicon) {
   const title = lines.filter((line) => line.inFrame);
@@ -141,6 +141,7 @@ function readBody(item, lines, lexicon) {
   // The first line names the kind of item. With Alt held it reads "Boots: Item Level 83".
   item.category = lookUp(CATEGORIES, plain(lines[0]?.text ?? '').split(':')[0]) ?? null;
 
+  const unread = [];
   let section = 0;
   for (let i = 0; i < lines.length; ) {
     const { text, colour, startsSection } = lines[i];
@@ -152,19 +153,31 @@ function readBody(item, lines, lexicon) {
     // Text in the colour of uniques is their story, not something they do.
     else if (!readProperty(item, text) && colour !== 'unique') {
       const found = readMod(lines.slice(i, i + 4), lexicon);
+      const place = { section, isPale: colour === 'pale' };
       if (found) {
         used = found.used;
-        item.mods.push({ ...found.mod, section, source: colour === 'pale' ? 'added' : 'explicit' });
-      } else if (!['neutral', 'pale'].includes(colour) && text.match(/[a-z]/g)?.length > SPECKS) item.unread.push(text); // white text is instructions
+        item.mods.push({ ...found.mod, ...place });
+      } else if (colour !== 'neutral' && text.match(/[a-z]/g)?.length > SPECKS) unread.push({ text, ...place }); // white text is instructions
     }
     i += used;
   }
 
+  // The game writes runes and enchantments in a paler blue than what an item rolled. Modifiers that
+  // were crafted onto it are just as pale, but they are its own. What tells them apart is the place:
+  // runes and enchantments stand above all others, crafted modifiers among them.
+  const top = Math.min(...item.mods.filter(({ isPale }) => !isPale).map((mod) => mod.section));
+  const isAdded = (one) => one.isPale && one.section < top;
+  item.unread = unread.filter((one) => !isAdded(one)).map(({ text }) => text);
+
   // What comes with the kind of item stands in a section of its own, above everything rolled.
-  const own = item.mods.filter(({ source }) => source === 'explicit');
+  const own = item.mods.filter((mod) => !isAdded(mod));
   const isAlone = own.every((mod) => mod.section === own[0].section);
-  for (const mod of own) if (mod.section === own[0].section && (!isAlone || item.rarity === 'normal')) mod.source = 'implicit';
-  for (const mod of item.mods) delete mod.section;
+  const isImplicit = (mod) => mod.section === own[0].section && (!isAlone || item.rarity === 'normal');
+  for (const mod of item.mods) mod.source = isAdded(mod) ? 'added' : isImplicit(mod) ? 'implicit' : 'explicit';
+  for (const mod of item.mods) {
+    delete mod.section;
+    delete mod.isPale;
+  }
 }
 
 /** What a word stands for, even with a misread letter in it, or two if it is long. */

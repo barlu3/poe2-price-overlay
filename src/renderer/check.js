@@ -58,7 +58,7 @@ function offTheExchange({ check, isOpening }, dataset, settings) {
     ...(kind === 'rolls' ? rolls(check, one, dataset, reference) : kind === 'similar' ? modifiers(check) : []),
     kind !== 'same' && item.unread.length > 0 && note(`Not counted, as this app doesn’t know it: ${item.unread.map((text) => `“${text}”`).join(', ')}`),
     !settings.offersInPanel && kind !== 'same' && note(`No estimate${kind === 'rolls' ? ' for these rolls' : ''}, because live offers are off. The settings say why (${displayHotkey(settings.hotkey)} twice).`),
-    offers?.length ? listOf(HEADINGS[sample], offers.map((offer) => offered(offer, kind)), kind !== 'same' && 'compared') : one && !isSearching && listOf('Cheapest offer each day', daily(one, dataset, reference)),
+    offers?.length ? listOf(headingOf(sample, offers, kind), offers.map((offer) => offered(offer, kind)), kind !== 'same' && 'compared') : one && !isSearching && listOf('Cheapest offer each day', daily(one, dataset, reference)),
     isShort && note('The trade site allows only so many searches at a time. In a few minutes this can be more exact.'),
     item.candidates && listOf('It can be one of these', possible(item.candidates, seen, dataset, reference)),
   ];
@@ -78,7 +78,12 @@ export function headline({ check, isOpening }, dataset, { reference }) {
   ].filter(Boolean);
 }
 
-const HEADINGS = { all: 'All offers', today: 'Cheapest offers since yesterday', cheapest: 'Cheapest offers' };
+/** Which offers the list has. If there are cheaper ones that lack too much, it has to say so. */
+function headingOf(sample, offers, kind) {
+  if (sample === 'all') return 'All offers';
+  const which = kind !== 'same' && offers.every(({ isAsGood }) => isAsGood) ? 'Cheapest comparable' : 'Cheapest';
+  return sample === 'today' ? `${which} since yesterday` : `${which} offers`;
+}
 
 /** The price poe2scout has for a unique, which is that of a single offer. */
 function asSeen({ category, corrupted }, { price, offers }, dataset, reference) {
@@ -91,7 +96,7 @@ function asSeen({ category, corrupted }, { price, offers }, dataset, reference) 
 }
 
 const CERTAINTY = { high: 'Good estimate. ', medium: 'Rough estimate. ', low: 'Very rough estimate. ' };
-const AS_GOOD = { same: '', rolls: ' with rolls as good', similar: ' that are as good' };
+const AS_GOOD = { same: '', rolls: ' with rolls as good', similar: ' that are about as good' };
 
 /** The value according to what others ask for the same or a similar item right now. */
 function asEstimated({ kind, total, value }, dataset, reference) {
@@ -135,14 +140,13 @@ function rolls({ traits, value }, one, dataset, reference) {
 function modifiers({ item, traits, basis, total }) {
   if (!traits.some(({ weight }) => weight > 0)) return item.unread.length ? [] : [note('As far as this app knows, nobody pays more for any of its modifiers.')];
   const count = total ? basis.count : traits.filter(({ weight }) => weight >= 1).length || 1;
-  const others = total === 1 ? 'the only one that is' : `${total?.toLocaleString('en-US')} that are`;
   const list = (part) => h('ul', {}, ...part.map(({ words }) => h('li', {}, words)));
   const [main, minor] = [traits.slice(0, count), traits.slice(count)];
   return [
     h(
       'section',
       { class: 'modifiers' },
-      h('h2', {}, total ? `Compared with ${others} similar in` : 'What the price depends on'),
+      h('h2', {}, total ? 'Compared by' : 'What the price depends on'),
       list(main),
       minor.length > 0 && h('h2', { class: 'other' }, 'Matters less'),
       minor.length > 0 && list(minor),
@@ -164,11 +168,10 @@ function offered({ amount, name, picture, listedAt, match }, kind) {
   return [amountTag(amount, name, picture), kind !== 'same' && when(comparison(match, kind)), when(age === 'just now' ? age : `${age} ago`)];
 }
 
+/** Only what an offer has, and not whether it is "better". That depends on what somebody needs. */
 export function comparison(match, kind) {
   if (match === null) return '';
-  if (kind === 'rolls') return `rolled ${percent(match)}`;
-  const difference = Math.round((match - 1) * 100);
-  return Math.abs(difference) < 5 ? 'as good' : `${Math.abs(difference)}% ${difference > 0 ? 'better' : 'worse'}`;
+  return kind === 'rolls' ? `rolled ${percent(match)}` : `${percent(match)} match`;
 }
 
 /** One row per day, newest first, in the currency of the headline and at that day's rates. */

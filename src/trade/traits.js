@@ -15,6 +15,7 @@
 //   isWorse    for the few modifiers that are better when lower
 //   limits     the least that counts as this close to the item's own value
 //   strongest  only for totals: the item's modifier that adds the most to it, as { ids, value, limits }
+//   isSum      only for totals: whether more than one modifier adds to it
 
 import { average } from './estimate.js';
 
@@ -27,6 +28,9 @@ const GAPS = { near: 0, close: 0.1, wide: 0.3 };
 const FULL_QUALITY = 20;
 // Offers can be better than the item in one thing, but that only makes up for so much elsewhere.
 const MOST = 1.25;
+// An offer passes for about as good if it lacks no more than this of what counts on the item. Jewels
+// and the like have so few modifiers that a fifth of them is nearly a whole one, so they get less.
+const SLACK = { few: 0.2, all: 0.1 };
 // The damage is what weapons are bought for.
 const DAMAGE = 3;
 // Modifiers that aren't among those below: some buyers like them, but few pay more for them.
@@ -178,6 +182,7 @@ export function traitsOf(item, findTotal) {
     const limits = (text, all) => (step ? { near: all, close: all, wide: all - step } : limitsOf(text, all));
     const adds = ({ text, values: [value] }) => value * of[text];
     const strongest = rest.filter(({ text }) => text in of).reduce((best, mod) => (adds(mod) > adds(best) ? mod : best));
+    const isSum = rest.filter(({ text }) => text in of || text in also).length > 1;
     traits.push({
       name: total,
       ids: [id],
@@ -186,6 +191,7 @@ export function traitsOf(item, findTotal) {
       limits: limits(total, value),
       inWords: (limit) => inWords(total, [limit]),
       strongest: { ids: idsOf(strongest), value: strongest.values[0], limits: limits(strongest.text, strongest.values[0]) },
+      isSum,
     });
   }
   for (const mod of rest) if (!done.has(mod.text)) traits.push(traitOf(mod));
@@ -252,26 +258,32 @@ export function rangesOf(rolls, lexicon) {
 }
 
 /**
- * How an offer compares with the item: 1 is as good, 0.9 about a tenth worse.
+ * How much of what counts on the item an offer has as well: 1 is all of it, 0.8 a fifth less, and
+ * above 1 it has more of it.
+ *
+ * What only the offer has is left out. It can make the offer the dearer one, but somebody who needs
+ * the resistances of one ring has no use for the rarity of items on another. When it did count, 24%
+ * rarity made up for 60% of missing resistances, and of all the offers that seemed better than the
+ * item, 4 in 10 were really worth less on the made-up markets.
  * @param traits  of the item, from traitsOf()
  * @param offer   the offered item
  */
 export function compare(traits, offer, findTotal) {
   const values = equipmentOf(offer);
-  const mine = byName(traits);
   const theirs = byName(traitsOf(offer, findTotal));
   const weigh = ({ weight }) => Math.min(Math.max(weight, 0.5), 2);
   let sum = 0;
   let whole = 0;
-  for (const [name, trait] of mine) {
+  for (const [name, trait] of byName(traits)) {
     const twin = theirs.get(name);
     whole += weigh(trait);
     sum += weigh(trait) * share(trait, trait.filter ? values[trait.filter] : twin && (twin.value ?? true));
   }
-  // What only the offer has makes it better as well.
-  for (const [name, trait] of theirs) if (trait.weight >= 1 && !mine.has(name)) sum += weigh(trait);
   return whole ? sum / whole : 1;
 }
+
+/** What compare() must say at least of an offer that is about as good as the item. */
+export const leastOf = ({ category }) => 1 - (ALL_COUNT.includes(category) ? SLACK.all : SLACK.few);
 
 /** The same modifier can be on an item twice, once from its base and once rolled. */
 function byName(traits) {

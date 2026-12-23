@@ -211,17 +211,25 @@ function rebuildForm() {
 
 // ---- The answer -------------------------------------------------------------------------------
 
+/** What the player's own search has found so far. */
+function outcome({ total, isLoose, looked, found, isSearching }) {
+  if (total === 0) return 'Nobody is selling one like this. Untick something or lower a number.';
+  if (!isLoose) return `${total.toLocaleString('en-US')} on sale match your search`;
+  const enough = found.length === 0 ? 'none has' : found.length === 1 ? 'one has' : `${found.length} have`;
+  const rest = found.length || isSearching ? '' : ' “Open trade site” goes through all of them, if you are signed in there.';
+  return `The trade site found these totals too complex, so the app added them up itself. Of the ${looked} cheapest that came into question, ${enough} what you asked for.${rest}`;
+}
+
 function renderSummary() {
   const { root, view, data, settings } = latest;
-  const { isEdited, total, isSearching, problem, isLoose, found } = view.check;
+  const { isEdited, total, isSearching, problem, found } = view.check;
   const cheapest = found?.find(({ inBase }) => inBase);
   const { dataset } = data;
   const parts = [];
   if (view.isOpening) parts.push(note('Opening the trade site…'));
   if (!isEdited) parts.push(...headline(view, dataset, settings));
   else if (cheapest) parts.push(h('div', { class: 'value' }, h('span', { class: 'about' }, 'from'), amountTag(cheapest.amount, cheapest.name, cheapest.picture)));
-  if (isEdited && total !== undefined) parts.push(note(total === 0 ? 'Nobody is selling one like this. Untick something or lower a number.' : `${total.toLocaleString('en-US')} on sale match your search`));
-  if (isLoose) parts.push(note('The trade site found these totals too complex. This searched for the biggest single modifier behind each instead, so some offers have less than you asked for.'));
+  if (isEdited && total !== undefined) parts.push(note(outcome(view.check)));
   if (problem) parts.push(h('p', { class: 'problem' }, problem));
   if (isSearching && !view.isOpening) parts.push(note('Searching the trade site…'));
   if (!settings.offersInPanel) parts.push(note(`Live offers are off, so this opens your search in the browser. The settings say why (${displayHotkey(settings.hotkey)}, then the gear).`));
@@ -244,7 +252,7 @@ function renderResults() {
   const canCompare = kind !== 'same';
   const heads = [
     ['price', 'Price'],
-    canCompare && (kind === 'rolls' ? ['match', 'Rolled', '100% is a perfect roll'] : ['match', 'Match', 'How good it is overall. Yours is 100%']),
+    canCompare && (kind === 'rolls' ? ['match', 'Rolled', '100% is a perfect roll'] : ['match', 'Match', 'How much of what counts on yours it has. Green: about as good']),
     item.rarity === 'gem' ? ['level', 'Level', 'Level of the gem'] : ['level', 'iLvl', 'Item level'],
     ['listed', 'Listed', 'How long ago'],
     ['seller', 'Seller'],
@@ -261,7 +269,7 @@ function renderResults() {
 
 function offerRow(offer, kind, canCompare) {
   const { dataset } = latest.data;
-  const { id, amount, name, picture, match, level, listedAt, seller, inBase } = offer;
+  const { id, amount, name, picture, match, isAsGood, level, listedAt, seller, inBase } = offer;
   // For prices in an unusual currency, what they come to in the usual one.
   const unit = inBase && pickUnit(inBase, dataset.refs, latest.settings.reference);
   const converted = unit && unit.short !== name ? `≈ ${formatPrice(inBase / unit.inBase)} ${unit.short}` : '';
@@ -283,7 +291,7 @@ function offerRow(offer, kind, canCompare) {
       },
     },
     h('td', {}, amountTag(amount, name, picture), converted && when(converted)),
-    canCompare && h('td', { class: match >= 0.95 && kind !== 'rolls' ? 'good' : '' }, match === null ? '–' : percent(match)),
+    canCompare && h('td', { class: isAsGood && kind !== 'rolls' ? 'good' : '' }, match === null ? '–' : percent(match)),
     h('td', {}, level ?? '–'),
     h('td', {}, formatAge(Date.now() - listedAt)),
     h('td', { class: 'seller' }, seller ?? ''),
@@ -317,7 +325,7 @@ export function releaseOffer() {
 
 /** The item of an offer, with what the player's one has of the same beside every modifier. */
 function showOffer(offer, row) {
-  const { page, title: itsName, type, seller, level, isCorrupted, properties, mods, missing, match } = offer;
+  const { page, title: itsName, type, seller, level, isCorrupted, properties, totals, mods, missing, match } = offer;
   const { view } = latest;
   const { item, kind } = view.check;
   const root = document.getElementById('offer');
@@ -331,14 +339,10 @@ function showOffer(offer, row) {
       h(
         'div',
         { class: 'details' },
-        h('p', { class: 'note' }, [seller && `Sold by ${seller}`, level && `${item.rarity === 'gem' ? '' : 'item '}level ${level}`, isCorrupted && 'corrupted', kind === 'similar' && comparison(match, kind) && `overall ${comparison(match, kind)}`].filter(Boolean).join('  ·  ')),
+        h('p', { class: 'note' }, [seller && `Sold by ${seller}`, level && `${item.rarity === 'gem' ? '' : 'item '}level ${level}`, isCorrupted && 'corrupted', kind === 'similar' && comparison(match, kind)].filter(Boolean).join('  ·  ')),
         properties.length > 0 && h('ul', { class: 'properties' }, ...properties.map((text) => h('li', {}, text))),
-        mods.length > 0 &&
-          h(
-            'ul',
-            { class: 'mods' },
-            ...mods.map(({ text, mine, difference }) => h('li', {}, h('span', {}, text), h('span', { class: mine === null ? 'when' : difference > 0 ? 'better' : difference < 0 ? 'worse' : 'when' }, mine === null ? (item.rarity === 'gem' ? '' : 'not on yours') : difference === 0 ? 'same as yours' : `yours ${formatNumber(mine)}`))),
-          ),
+        totals.length > 0 && h('ul', { class: 'mods' }, ...totals.map((total) => besideMine(total, item))),
+        mods.length > 0 && h('ul', { class: 'mods' }, ...mods.map((mod) => besideMine(mod, item))),
         missing.length > 0 && h('section', {}, h('h2', {}, 'Only on yours'), h('ul', {}, ...missing.map((text) => h('li', {}, text)))),
       ),
       page && (isPinned ? wayTo(offer, item) : h('p', { class: 'source' }, 'Click to travel to the seller’s hideout')),
@@ -346,6 +350,13 @@ function showOffer(offer, row) {
   );
   root.hidden = false;
   beside(root, latest.root.getBoundingClientRect(), row.getBoundingClientRect(), view.area);
+}
+
+/** Something an offer has, and what the player's item has of the same. */
+function besideMine({ text, mine, difference }, { rarity }) {
+  const [kind, words] =
+    mine === null ? ['when', rarity === 'gem' ? '' : 'not on yours'] : difference === 0 ? ['when', 'same as yours'] : [difference > 0 ? 'better' : 'worse', `yours ${mine.map(formatNumber).join(' to ')}`];
+  return h('li', {}, h('span', {}, text), h('span', { class: kind }, words));
 }
 
 /**

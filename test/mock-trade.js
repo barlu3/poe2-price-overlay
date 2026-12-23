@@ -11,10 +11,10 @@ const { stats } = JSON.parse(readFileSync(new URL('../assets/names.json', import
 export const textOf = new Map(Object.entries(stats).flatMap(([text, ids]) => ids.map((id) => [id, text])));
 
 /**
- * @param offers  (query) => [{ amount, currency, minutes, mods, stats, runes, properties, name, type,
- *                base, itemLevel, seller }], all but the first three optional. That's what a search
- *                finds, in any order. "mods" are lines such as "+20 to Strength", "stats" their ids,
- *                and "properties" looks like { 'Evasion Rating': 254 }
+ * @param offers  (query) => [{ amount, currency, minutes, mods, stats, implicits, runes, properties,
+ *                name, type, base, itemLevel, seller }], all but the first three optional. That's what
+ *                a search finds, in any order. "mods" are lines such as "+20 to Strength", "stats"
+ *                their ids, and "properties" looks like { 'Evasion Rating': 254 }
  * @returns { url, requests, close, limit, rule, state, most }: set "limit" to refuse everything with
  *          that wait in seconds, "rule" and "state" to change the allowance and how much of it is
  *          said to be used (see allowance.js for what they mean), or "most" to refuse searches with
@@ -75,7 +75,7 @@ export async function startMockTrade({ port = 0, offers = someOffers } = {}) {
   return mock;
 }
 
-function listing({ id, amount, currency, listedAt, mods = [], stats = [], runes = [], properties = {}, name = '', type = 'Mock', base = type, itemLevel = 82, seller = 'Seller' }) {
+function listing({ id, amount, currency, listedAt, mods = [], stats = [], implicits = [], runes = [], properties = {}, name = '', type = 'Mock', base = type, itemLevel = 82, seller = 'Seller' }) {
   return {
     id,
     listing: {
@@ -91,6 +91,7 @@ function listing({ id, amount, currency, listedAt, mods = [], stats = [], runes 
       properties: [{ name: 'Mock', values: [] }, ...Object.entries(properties).map(([name, value]) => ({ name: marked(name), values: [[String(value), 1]] }))],
       // The site is moving from texts to objects, and sends both.
       explicitMods: mods.map((text, i) => (i % 2 ? marked(text) : { description: marked(text), hash: 'mock' })),
+      ...(implicits.length && { implicitMods: implicits.map(marked) }),
       ...(runes.length && { runeMods: runes.map(marked) }),
       extended: { hashes: Object.groupBy(stats.map((stat, i) => [stat, [i]]), ([stat]) => stat.split('.')[0]) },
     },
