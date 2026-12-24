@@ -135,7 +135,7 @@ A roll has no price of its own. What it adds shows only in what others ask for i
 rolls, and the trade site is the only place that has those. With **Estimates from live offers**
 switched on in the settings, at the top right of the price table, the app looks there by itself. The
 panel then also shows a value for rare and magic items, for the rolls of a unique, and for everything
-else without a price, and the newest offers.
+else without a price. It says [whether such items sell](#demand), and lists the newest offers.
 
 This is how it gets from the rolls to a value:
 
@@ -169,7 +169,31 @@ One cheap offer proves little. Pricing a whole stash tab at 1 Exalted Orb is
 a low price can also mean that nobody looked at the item. That is why the value comes from three
 offers.
 
-It is off because GGG's [rules for tools](https://www.pathofexile.com/developer/docs) don't allow it:
+#### Demand
+
+GGG publishes what was sold in the last hour
+[only for the Currency Exchange](https://www.pathofexile.com/developer/docs/reference). **Ctrl+G** and
+**Ctrl+D** show it for everything that is traded there. For any other item, only the offers that are
+still there tell something:
+
+| Demand | When | Sold within a day, in tests |
+| --- | --- | --- |
+| low | An offer that is as good and costs no more than the value has been waiting for over a day | 2 in 10 |
+| high | There is none, and the three cheapest comparable offers are only hours old | 6 in 10 |
+| medium | Neither | 4 in 10 |
+| unclear | There are fewer than three comparable offers among the cheapest | |
+
+Here "as good" means a match of at least 90%, or for uniques, rolls that are as good. The panel says
+which offers it judges by. Below that is how many similar items are on sale, and how many of those
+were listed since yesterday. That is no sign of demand: they may be selling well or piling up.
+
+These tests used made-up markets as well, with different habits of buyers and sellers. The app shows no
+number of sales, because there is no way to work it out. The best guess from the offers was no better
+than always saying the same number.
+
+#### Why it is off
+
+GGG's [rules for tools](https://www.pathofexile.com/developer/docs) don't allow it:
 
 > It is against our Terms of Use (section 7i) to reverse-engineer endpoints outside of this
 > documentation.

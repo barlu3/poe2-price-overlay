@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { estimate, formatAge } from '../src/trade/estimate.js';
+import { demandAt, estimate, formatAge } from '../src/trade/estimate.js';
 import { PriceCheck } from '../src/trade/price-check.js';
 import { TradeSite } from '../src/trade/site.js';
 import * as items from './items.js';
@@ -145,7 +145,6 @@ test('estimates the value of a rare item from the cheapest that are as good, ste
   assert.equal(last.sample, 'today');
   assert.deepEqual(last.offers.map(({ amount, match }) => [amount, Math.round(match * 100)]), [[50, 100], [60, 85], [80, 110], [100, 100], [101, 100], [102, 100]], 'without the two that say nothing about it');
   assert.deepEqual(last.found.map(({ amount, isAsGood }) => [amount, isAsGood]).slice(0, 4), [[10, false], [20, false], [50, true], [60, true]], 'the full list has them');
-  assert.ok(last.offers.every((offer, i) => i === 0 || offer.listedAt <= last.offers[i - 1].listedAt), 'the newest first');
 });
 
 test('the browser gets to see the same offers', async (t) => {
@@ -223,6 +222,54 @@ test('if none is as good, the item is worth more than the closest ones', async (
   assert.equal(offers.length, 5, 'better than no offers at all');
 });
 
+test('says whether there is demand at that value', async (t) => {
+  const DAY = 24 * 60;
+  const last = async (market, item = RING) => (await (await setUp(t, { offers: () => market })).run(item)).at(-1);
+  const others = repeat(9, (i) => like(1, 80 + i, { minutes: 30 * DAY }));
+
+  const isFresh = await last([like(1, 50, { minutes: 60 }), like(0.9, 60, { minutes: 300 }), like(1.1, 70, { minutes: 700 }), ...others]);
+  assert.deepEqual([isFresh.demand.level, isFresh.value.price, isFresh.total, isFresh.fresh], ['high', 60, 12, 3]);
+  const minutesAgo = (time) => Math.round((Date.now() - time) / 60_000);
+  assert.deepEqual([minutesAgo(isFresh.demand.newest), minutesAgo(isFresh.demand.oldest)], [60, 700]);
+
+  const isStale = await last([like(1, 50, { minutes: 3 * DAY }), like(0.95, 60, { minutes: 5 * DAY }), like(1.1, 70, { minutes: 10 }), ...others]);
+  assert.equal(isStale.demand.level, 'low');
+  const { amount, name, match } = isStale.demand.proof;
+  assert.deepEqual([amount, name, Math.round(match * 100)], [60, 'ex', 95], 'the one that waits the longest');
+
+  // A worse one that nobody wants says little about the item. It is only one of the three cheapest.
+  const isMixed = await last([like(0.82, 50, { minutes: 9 * DAY }), like(1, 60, { minutes: 300 }), like(1, 70, { minutes: 2 * DAY }), ...others]);
+  assert.equal(isMixed.demand.level, 'medium');
+
+  assert.equal((await last([like(1, 50), like(1, 60)])).demand.level, null, 'two are too few');
+  assert.equal((await last([like(1, 50, { minutes: 2 * DAY }), like(1, 60)])).demand.level, 'low', 'unless one of them was there for the taking');
+  const none = await last([like(0.5, 10), like(0.4, 20), like(0.6, 30)]);
+  assert.deepEqual([none.value.isLeast, none.demand.level], [true, null], 'worse ones don’t tell');
+  assert.equal((await last([])).demand, null);
+});
+
+test('says so for anything that is on sale', async (t) => {
+  const DAY = 24 * 60;
+  const demand = async (item, offers) => (await (await setUp(t, { offers: () => offers })).run(item)).at(-1).demand;
+  const old = { amount: 5, currency: 'exalted', minutes: 4 * DAY };
+  assert.equal((await demand(items.gem, [old, ...repeat(3, (i) => ({ amount: 6 + i, currency: 'exalted', minutes: 5 }))])).level, 'low', 'one gem is like the other');
+
+  // Its rolls are at 20% and 60%.
+  const unique = (mana, rarity, amount, minutes) => ({ amount, currency: 'exalted', minutes, mods: [`+${mana} to maximum Mana`, `${rarity}% increased Rarity of Items found`] });
+  const fresh = [unique(70, 15, 60, 30), unique(75, 16, 70, 90), unique(80, 17, 80, 200)];
+  assert.equal((await demand(items.uniqueHelmet, [unique(52, 11, 50, 9 * DAY), ...fresh])).level, 'high', 'worse rolls don’t count');
+  assert.equal((await demand(items.uniqueHelmet, [unique(66, 14, 50, 9 * DAY), ...fresh])).level, 'low');
+});
+
+test('and for what the player searches for', async (t) => {
+  const DAY = 24 * 60;
+  const { edited } = await setUp(t, { offers: () => [like(0.3, 50, { minutes: 3 * DAY }), like(0.3, 60), like(1, 70), ...repeat(9, (i) => like(1, 80 + i))] });
+  const demand = async (change) => (await edited(RING, change)).steps.at(-1).demand;
+  const { level, proof } = await demand(() => {});
+  assert.deepEqual([level, proof.amount], ['low', 50], 'whatever it has, it is what the player asked for');
+  assert.equal(await demand((edits) => (edits.listed = 'week')), null, 'the old ones are missing there');
+});
+
 test('what several modifiers add up to is compared as well', async (t) => {
   const { run } = await setUp(t, { offers: () => [{ ...items.goldRing, amount: 1, currency: 'exalted', minutes: 9 }] });
   const last = (await run(items.craftedRing)).at(-1);
@@ -291,7 +338,7 @@ test('falls back to older offers if nobody listed one today', async (t) => {
   const { run } = await setUp(t, { offers: () => repeat(9, (i) => ({ amount: i + 1, currency: 'exalted', minutes: 3000 - i })) });
   const last = (await run(items.gem)).at(-1);
   assert.equal(last.sample, 'cheapest');
-  assert.deepEqual(last.offers.map(({ amount }) => amount), [6, 5, 4, 3, 2, 1]);
+  assert.deepEqual(last.offers.map(({ amount }) => amount), [1, 2, 3, 4, 5, 6], 'the cheapest ones');
 });
 
 test('one search is enough when there are only a few offers', async (t) => {
@@ -386,6 +433,10 @@ test('the value is the middle of the three cheapest offers', () => {
   // Of only a few, most are still there because they cost too much.
   assert.deepEqual(estimate([offer(10), offer(4), offer(12), offer(11)], 4, rate), { price: 4, low: 4, high: 11, count: 3 });
   assert.equal(estimate([offer(5, 'unknown')], 1, rate), null);
+  const old = { listedAt: 0, isClose: true };
+  assert.equal(demandAt(10, [{ ...offer(9), ...old }], rate).level, 'low');
+  assert.equal(demandAt(10, [{ ...offer(11), ...old }], rate).level, null, 'waiting, but for more than it is worth');
+  assert.equal(demandAt(10, [{ ...offer(5, 'unknown'), ...old }], rate).level, null, 'nobody knows how much that is');
   assert.equal(estimate([], 0, rate), null);
 });
 

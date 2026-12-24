@@ -13,7 +13,7 @@
 // the true value of every item is known.
 
 import { findItem, fold } from '../shared/pricing.js';
-import { average, estimate } from './estimate.js';
+import { DAY, average, demandAt, estimate } from './estimate.js';
 import { canChooseBase, describeFilters, filtersOf, firstEdits } from './filters.js';
 import { readItem, readOffered } from './item.js';
 import { Lexicon } from './lexicon.js';
@@ -29,8 +29,9 @@ const SHOWN = 6;
 const ENOUGH = 3;
 const GOAL = 12;
 const PLENTY = 30;
-// The rolls of a unique count as just as good if they are at most this much further from the best.
-const ROLL_SLACK = 0.1;
+// An offer is as good as the item if it lacks at most this much of what counts, or if the rolls of a
+// unique are at most this much further from the best.
+const CLOSE = 0.1;
 // The site allows only a few searches in ten seconds, and the player isn't the only one who waits.
 const SEARCHES = 3;
 // One request shows ten of the offers found. More of them hardly made the estimates any better. But
@@ -96,7 +97,9 @@ export class PriceCheck {
    *                      "isLeast" is set if none of the first "seen" ones is, so that the item is
    *                      worth more than that. "trust" says how reliable the value is: "high",
    *                      "medium" or "low". All of it may still change
-   *   { offers, sample } up to six as [{ amount, name, picture, listedAt, match, isAsGood }], newest
+   *   { demand, fresh }  what demandAt() says about that value, with "proof" like one of the "offers",
+   *                      and how many of the total were listed since yesterday, if that is known
+   *   { offers, sample } up to six as [{ amount, name, picture, listedAt, match, isAsGood }], cheapest
    *                      first. "match" is the average place of a unique's rolls, or how much a similar
    *                      item has of what counts on this one, see compare(). "sample" says which offers
    *                      these are: "all" there are, the cheapest listed "today", or the "cheapest" of
@@ -144,7 +147,12 @@ export class PriceCheck {
       const show = ({ rung, total, offers, comparable, isLeast }) => {
         const value = estimate(comparable, total, (currency) => this.#worth(currency, dataset));
         const isWeak = isLeast || rung.isCut || value?.count < ENOUGH || (kind === 'similar' && rung.by === 'wide');
-        advance({ ...aim(rung), total, value: value && { ...value, isLeast, seen: offers.length, trust: isWeak ? 'low' : how.trust } });
+        advance({
+          ...aim(rung),
+          total,
+          value: value && { ...value, isLeast, seen: offers.length, trust: isWeak ? 'low' : how.trust },
+          demand: value && (isLeast ? { level: null } : this.#demandFor(value, comparable, dataset)),
+        });
       };
 
       // Up or down the ladder, to where there are just enough offers.
@@ -176,11 +184,9 @@ export class PriceCheck {
       advance({
         isSearching: false,
         isShort: isShort || (!isAll && !recent),
+        fresh: isAll ? best.offers.filter(({ listedAt }) => Date.now() - listedAt < DAY).length : recent?.total,
         sample,
-        offers: offers
-          .slice(0, SHOWN)
-          .sort((a, b) => b.listedAt - a.listedAt)
-          .map((offer) => this.#describe(offer, dataset)),
+        offers: offers.slice(0, SHOWN).map((offer) => this.#describe(offer, dataset)),
         found: this.#list(best.offers, item, how, { league, dataset }),
       });
     } catch (error) {
@@ -201,14 +207,14 @@ export class PriceCheck {
   /**
    * Searches for what the player put together.
    * @param onStep  called with what changes compared to run():
-   *   { isEdited, isSearching, total, found, problem }
+   *   { isEdited, isSearching, total, demand, found, problem }
    *   { isLoose }  the site took only a simpler search, which "total" is for. "found" has those of the
    *                first "looked" offers that really have what was asked for
    */
   async searchEdited(item, edits, { league, dataset, signal, onStep }) {
     const filters = this.#filtersFor(item, dataset);
     const how = this.#compareBy(item, knownAbout(item, dataset));
-    let step = { isEdited: true, isSearching: true, isLoose: false, looked: 0, isShort: false, total: undefined, found: [], problem: undefined };
+    let step = { isEdited: true, isSearching: true, isLoose: false, looked: 0, isShort: false, total: undefined, demand: null, found: [], problem: undefined };
     const advance = (more) => onStep((step = { ...step, ...more }));
     advance();
     try {
@@ -233,7 +239,11 @@ export class PriceCheck {
         offers.push(...(isLoose ? more.filter(({ read }) => this.#hasTotals(read, filters, edits)) : more));
         advance({ total: result.total, isLoose, looked, found: this.#list(offers, item, how, { league, dataset }) });
       }
-      advance({ total: result.total, isLoose, isSearching: false });
+      // All of these are what the player wants. If older ones are left out, there is no telling
+      // whether any of them has been waiting.
+      const wanted = offers.map((offer) => ({ ...offer, isClose: true }));
+      const value = edits.listed === 'any' ? estimate(wanted, isLoose ? wanted.length : result.total, (currency) => this.#worth(currency, dataset)) : null;
+      advance({ total: result.total, isLoose, isSearching: false, demand: value && this.#demandFor(value, wanted, dataset) });
     } catch (error) {
       if (signal?.aborted || !(error instanceof TradeError)) throw error;
       advance({ isSearching: false, problem: error.message });
@@ -285,7 +295,7 @@ export class PriceCheck {
     return offers.map((offer) => {
       const read = readOffered(offer, item, this.#lexicon);
       const match = how.match(read);
-      return { ...offer, read, match, isAsGood: match !== null && match >= how.least };
+      return { ...offer, read, match, isAsGood: match !== null && match >= how.least, isClose: match !== null && match >= how.goal - CLOSE };
     });
   }
 
@@ -311,11 +321,12 @@ export class PriceCheck {
 
   /**
    * What to compare an item by, and the searches for it.
-   *   { kind, traits, ladder, first, match, least, trust }
+   *   { kind, traits, ladder, first, match, goal, least, trust }
    *   ladder  [{ traits, by }] for buildSearch(). Each finds fewer offers than the one before, but
    *           more similar ones
    *   first   the one to begin with
-   *   match   says how an offer compares, and "least" is what it must say of one that is about as good
+   *   match   says how an offer compares. "goal" is what it says of the item itself, and "least" what
+   *           it must say of an offer that is about as good
    *   trust   how reliable a value from enough of them is. On the made-up markets, half of those with
    *           "high" trust were less than 1.4 times too high or too low, against 1.8 times with
    *           "medium" and 2.3 times with "low" trust
@@ -331,7 +342,7 @@ export class PriceCheck {
       const rungs = steps.filter(([count, by], i) => i === 0 || count > steps[i - 1][0] || by !== steps[i - 1][1]).map(([count, by]) => ({ traits: wanted.slice(0, count), by }));
       // Without anything that buyers want, it is worth as much as any other of its kind.
       const ladder = wanted.length ? rungs : [{ traits: [], by: 'any' }];
-      return { kind: 'similar', traits, ladder, first: Math.max(ladder.findIndex(({ by }) => by === 'close'), 0), match: (offer) => compare(traits, offer, findTotal), least: leastOf(item), trust: item.unread.length ? 'low' : 'medium' };
+      return { kind: 'similar', traits, ladder, first: Math.max(ladder.findIndex(({ by }) => by === 'close'), 0), match: (offer) => compare(traits, offer, findTotal), goal: 1, least: leastOf(item), trust: item.unread.length ? 'low' : 'medium' };
     }
     const rolls = item.rarity === 'unique' ? (known[0]?.rolls ?? []) : [];
     const ranges = rangesOf(rolls, this.#lexicon);
@@ -339,11 +350,17 @@ export class PriceCheck {
     if (traits.length) {
       const match = (offer) => average(rollsOf(offer, ranges).map(({ place }) => place));
       const ladder = [{ traits: [], by: 'any' }, ...['wide', 'close', 'near'].map((by) => ({ traits, by }))];
-      return { kind: 'rolls', traits, ladder, first: 2, match, least: match(item) - ROLL_SLACK, trust: traits.length < rolls.length ? 'medium' : 'high' };
+      return { kind: 'rolls', traits, ladder, first: 2, match, goal: match(item), least: match(item) - CLOSE, trust: traits.length < rolls.length ? 'medium' : 'high' };
     }
     // Waystones have modifiers too, but few buyers look at them.
     const isAlike = !rolls.length && !['magic', 'rare'].includes(item.rarity);
-    return { kind: 'same', traits, ladder: [{ traits, by: 'any' }], first: 0, match: () => 1, least: 1, trust: isAlike ? 'high' : 'medium' };
+    return { kind: 'same', traits, ladder: [{ traits, by: 'any' }], first: 0, match: () => 1, goal: 1, least: 1, trust: isAlike ? 'high' : 'medium' };
+  }
+
+  /** Whether somebody buys the item for this value, as the panel shows it. */
+  #demandFor({ price }, offers, dataset) {
+    const demand = demandAt(price, offers, (currency) => this.#worth(currency, dataset));
+    return { ...demand, proof: demand.proof && this.#describe(demand.proof, dataset) };
   }
 
   /** An offer as the panel shows it, with the name and picture of its currency. */

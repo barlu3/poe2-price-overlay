@@ -8,8 +8,10 @@ import { average, formatAge } from '../trade/estimate.js';
 import { h, icon } from './dom.js';
 import { markets, priceTag, trend } from './parts.js';
 
+const MARGIN = 8; // to the edges of the game's window
+
 export function renderCheck(root, view, { dataset }, settings) {
-  const { item, league, traded, kind, page, problem } = view.check;
+  const { item, league, traded, kind, page, problem, offers } = view.check;
   root.dataset.rarity = item?.rarity ?? 'none';
   root.replaceChildren(
     ...[
@@ -20,6 +22,10 @@ export function renderCheck(root, view, { dataset }, settings) {
       (traded || kind) && h('p', { class: 'source' }, [sourceOf(view.check), league].filter(Boolean).join(', ')),
     ].filter(Boolean),
   );
+  // If it is higher than the game, the dearest offers give way. Below them is how to see all.
+  for (let count = offers?.length - 1; count > 0 && root.offsetHeight > view.area.height - 2 * MARGIN; count--) {
+    root.querySelector('.offers').replaceWith(latest(view.check, count));
+  }
   place(root, view);
 }
 
@@ -47,7 +53,7 @@ function onExchange({ item, traded }, dataset, { reference }) {
 }
 
 function offTheExchange({ check, isOpening }, dataset, settings) {
-  const { item, kind, seen, offers, sample, isShort, problem } = check;
+  const { item, kind, seen, offers, isShort, problem } = check;
   const { reference } = settings;
   const isSearching = check.isSearching && !isOpening; // opening the site ends the app's own search
   const one = item.candidates ? null : seen[0];
@@ -58,7 +64,7 @@ function offTheExchange({ check, isOpening }, dataset, settings) {
     ...(kind === 'rolls' ? rolls(check, one, dataset, reference) : kind === 'similar' ? modifiers(check) : []),
     kind !== 'same' && item.unread.length > 0 && note(`Not counted, as this app doesn’t know it: ${item.unread.map((text) => `“${text}”`).join(', ')}`),
     !settings.offersInPanel && kind !== 'same' && note(`No estimate${kind === 'rolls' ? ' for these rolls' : ''}, because live offers are off. The settings say why (${displayHotkey(settings.hotkey)} twice).`),
-    offers?.length ? listOf(headingOf(sample, offers, kind), offers.map((offer) => offered(offer, kind)), kind !== 'same' && 'compared') : one && !isSearching && listOf('Cheapest offer each day', daily(one, dataset, reference)),
+    offers?.length ? latest(check) : one && !isSearching && listOf('Cheapest offer each day', daily(one, dataset, reference)),
     isShort && note('The trade site allows only so many searches at a time. In a few minutes this can be more exact.'),
     item.candidates && listOf('It can be one of these', possible(item.candidates, seen, dataset, reference)),
   ];
@@ -75,14 +81,44 @@ export function headline({ check, isOpening }, dataset, { reference }) {
     ...known,
     isUnknown && kind !== 'similar' && note(item.rarity === 'unique' ? 'poe2scout has no price for this one.' : 'No list has prices for this kind of item.'),
     total === 0 && (!isSearching || isOpening) && note(nobodySells(kind, basis)),
+    demandFor(check),
   ].filter(Boolean);
 }
 
-/** Which offers the list has. If there are cheaper ones that lack too much, it has to say so. */
-function headingOf(sample, offers, kind) {
-  if (sample === 'all') return 'All offers';
+/** Whether somebody buys it for that price, with what says so, and how many there are. */
+export function demandFor({ kind, basis, isEdited, demand, total, fresh }) {
+  if (!demand) return null;
+  const { level, proof, newest, oldest } = demand;
+  const isAny = isEdited || kind === 'same'; // the player asked for these, or they are all alike
+  const since = (time) => formatAge(Math.max(Date.now() - time, 60_000)); // not "just now"
+  let grounds = isAny ? 'Too few on sale to tell.' : 'Too few comparable ones among the cheapest to tell.';
+  if (level === 'low') {
+    const like = isAny ? '' : kind === 'rolls' ? ' with rolls as good' : ` with a ${percent(proof.match)} match`;
+    grounds = `One${like} for ${formatPrice(proof.amount)} ${proof.name} hasn’t sold in ${since(proof.listedAt)}.`;
+  } else if (level) {
+    const range = [...new Set([since(newest), since(oldest)])].join(' to ');
+    grounds = `The 3 cheapest have been on sale for ${level === 'high' ? 'only ' : ''}${range}.`;
+  }
+  const sort = kind === 'similar' ? ' similar' : kind === 'rolls' && basis.by !== 'any' ? ' with similar rolls' : '';
+  return h(
+    'section',
+    { class: 'demand' },
+    h('h2', {}, 'Demand: ', h('span', { class: level ?? '' }, level ?? 'unclear')),
+    note(grounds),
+    // The panel with the search says that itself.
+    !isEdited && note(`${total.toLocaleString('en-US')}${sort} on sale${fresh === undefined ? '' : `, ${fresh || 'none'} since yesterday`}`),
+  );
+}
+
+/** So many of the cheapest offers, the newest first. */
+function latest({ kind, sample, offers }, count = offers.length) {
+  const shown = offers.slice(0, count).sort((a, b) => b.listedAt - a.listedAt);
+  // If there are cheaper ones that lack too much, it has to say so.
   const which = kind !== 'same' && offers.every(({ isAsGood }) => isAsGood) ? 'Cheapest comparable' : 'Cheapest';
-  return sample === 'today' ? `${which} since yesterday` : `${which} offers`;
+  const heading = sample === 'all' && count === offers.length ? 'All offers' : `${which} ${sample === 'today' ? 'since yesterday' : 'offers'}`;
+  const list = listOf(heading, shown.map((offer) => offered(offer, kind)), kind !== 'same' && 'compared');
+  list.className = 'offers';
+  return list;
 }
 
 /** The price poe2scout has for a unique, which is that of a single offer. */
@@ -199,11 +235,10 @@ export function amountTag(amount, name, picture) {
 export function place(root, { box, at, area }) {
   const { width, height } = root.getBoundingClientRect();
   const gap = 10;
-  const margin = 8;
   // Without a tooltip, keep clear of the cursor instead.
   const { x, y, width: across } = box ?? { x: at.x - 12, y: at.y + 26, width: 24 };
   const isRight = area.width - (x + across) >= x;
   const left = isRight ? x + across + gap : x - gap - width;
-  root.style.left = `${Math.min(Math.max(left, margin), area.width - width - margin)}px`;
-  root.style.top = `${Math.max(Math.min(y, area.height - height - margin), margin)}px`;
+  root.style.left = `${Math.min(Math.max(left, MARGIN), area.width - width - MARGIN)}px`;
+  root.style.top = `${Math.max(Math.min(y, area.height - height - MARGIN), MARGIN)}px`;
 }

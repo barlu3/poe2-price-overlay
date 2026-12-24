@@ -9,7 +9,7 @@
 import { displayHotkey } from '../shared/hotkey.js';
 import { formatPrice, pickUnit } from '../shared/pricing.js';
 import { formatAge } from '../trade/estimate.js';
-import { amountTag, comparison, daily, headline, listOf, note, percent, place, title, when } from './check.js';
+import { amountTag, comparison, daily, demandFor, headline, listOf, note, percent, place, title, when } from './check.js';
 import { h, svg } from './dom.js';
 
 const CLOSENESS = {
@@ -230,6 +230,7 @@ function renderSummary() {
   if (!isEdited) parts.push(...headline(view, dataset, settings));
   else if (cheapest) parts.push(h('div', { class: 'value' }, h('span', { class: 'about' }, 'from'), amountTag(cheapest.amount, cheapest.name, cheapest.picture)));
   if (isEdited && total !== undefined) parts.push(note(outcome(view.check)));
+  if (isEdited && view.check.demand) parts.push(demandFor(view.check));
   if (problem) parts.push(h('p', { class: 'problem' }, problem));
   if (isSearching && !view.isOpening) parts.push(note('Searching the trade site…'));
   if (!settings.offersInPanel) parts.push(note(`Live offers are off, so this opens your search in the browser. The settings say why (${displayHotkey(settings.hotkey)}, then the gear).`));
