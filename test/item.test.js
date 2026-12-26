@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readItem, readOffered } from '../src/trade/item.js';
-import { Lexicon, distance, template } from '../src/trade/lexicon.js';
+import { kindOf, readItem, readOffered } from '../src/trade/item.js';
+import { Lexicon, distance, namesIn, template } from '../src/trade/lexicon.js';
 import * as items from './items.js';
 
 const lexicon = new Lexicon(items.names);
@@ -64,6 +64,8 @@ test('reads currency, gems, waystones, plain and magic items', () => {
 
   const gem = read(items.gem);
   assert.equal(gem.rarity, 'gem');
+  // Whatever the colour of its name is, or seems to be in front of its icon
+  for (const colour of ['neutral', 'magic', 'rare', 'unique', 'currency']) assert.equal(read([{ ...items.gem[0], colour }, ...items.gem.slice(1)]).rarity, 'gem', colour);
   assert.deepEqual([gem.properties.level, gem.properties.quality], [12, 20]);
 
   assert.equal(read(items.waystone).type, 'Waystone (Tier 16)');
@@ -98,6 +100,25 @@ test('something with an unknown name is no item', () => {
   assert.equal(read(rest), null);
 });
 
+test('tells what names an item from other text on the screen', () => {
+  const kinds = (...lines) => lines.map((text) => kindOf(text, lexicon));
+  assert.deepEqual(kinds('scouring flame', 'Herald of Thunder'), ['gem', 'gem']);
+  assert.deepEqual(kinds('ruby ring', "gemcutter's prism", 'waystone (tier 16)', "atziri's disdain"), ['item', 'item', 'item', 'item']);
+  // There is an item called "Ring" too, but on the screen that is mostly the line below a name.
+  assert.deepEqual(kinds('Boots: Item Level 83', 'ring', 'bow', 'body armour', 'stack size: 3/20'), ['class', 'class', 'class', 'class', 'class']);
+  assert.deepEqual(kinds('flask', 'area level: 75', 'expedition logbook'), ['class', 'class', 'class']);
+  assert.deepEqual(kinds('stash', 'inventory', 'level: 12', 'quality: +20%', 'corrupted', ''), [null, null, null, null, null, null]);
+  // One letter away from a unique, but it isn't written in the colour of one.
+  assert.equal(read([{ ...items.currency[0], colour: 'neutral', text: 'quality' }]), null);
+});
+
+test('knows each name in the list, even if it is much like a kind of item', () => {
+  // "Spar" is no misread "Spear", and "Mana Flare" no "Mana Flask". Rings and logbooks are kinds themselves.
+  const kinds = (list) => [...new Set(list.map((name) => kindOf(name, lexicon)))];
+  assert.deepEqual(kinds(items.names.gems), ['gem']);
+  assert.deepEqual(kinds(items.names.types.filter((name) => !['Ring', 'Expedition Logbook'].includes(name))), ['item']);
+});
+
 test('an unidentified unique is known if only one has that base', () => {
   const unknown = (base) => read([{ ...items.uniqueHelmet[0], text: base }, items.uniqueHelmet[2], { ...items.uniqueHelmet[9], text: 'unidentified' }]);
   assert.equal(unknown('gold circlet').name, "Atziri's Disdain");
@@ -116,8 +137,12 @@ test('learns names that came after the list was made', () => {
   const title = (text) => [{ ...items.currency[0], text }];
   assert.equal(readItem(title('orb of the newest league'), young), null);
   assert.equal(young.findUnique("someone's new ring", 'gold ring'), null);
-  young.learn({ types: ['Orb of the Newest League', 'Divine Orb'], uniques: [{ name: "Someone's New Ring", type: 'Gold Ring' }, { name: 'Andvarius', type: 'Some Other Base' }] });
+  young.learn(namesIn({
+    items: [{ name: 'Orb of the Newest League', category: 'currency' }, { name: 'Divine Orb', category: 'currency' }, { name: "Someone's New Gem", category: 'lineagesupportgems' }],
+    uniques: { items: [{ name: "Someone's New Ring", type: 'Gold Ring' }, { name: 'Andvarius', type: 'Some Other Base' }] },
+  }));
   assert.equal(readItem(title('orb of the newest league'), young).type, 'Orb of the Newest League');
+  assert.equal(kindOf("someone's new gem", young), 'gem');
   assert.deepEqual(young.findUnique("someone's new ring", 'gold ring'), [{ name: "Someone's New Ring", type: 'Gold Ring' }]);
   assert.equal(young.findUnique('andvarius', 'gold ring')[0].type, 'Gold Ring', 'what the list says stays');
 });
@@ -148,10 +173,18 @@ test('knows a label with a misread letter in it', () => {
 test('never guesses numbers', () => {
   assert.equal(lexicon.findType('waystone (tier 17)'), null);
   assert.equal(lexicon.findType('waystone (tier 16)').type, 'Waystone (Tier 16)');
+  // Nor is a Roman one, or a gem would get the price of a cheaper one.
+  assert.equal(lexicon.findType('window of opportunity'), null);
+  assert.equal(lexicon.findType('window of opportunity n'), null);
+  assert.equal(lexicon.findType('window of 0pportunity ll').type, 'Window of Opportunity II');
   // "2 additional" is part of the text of that modifier, 3 would be another one.
   assert.deepEqual(lexicon.findStat('10% chance for spell skills to fire 2 additional projectiles').values, [10]);
   assert.equal(lexicon.findStat('10% chance for spell skills to fire 3 additional projectiles'), null);
+  // In the game's font, 0 looks like an o and 1 like an i or l. Without the 1, it would be another tier.
   assert.deepEqual(template('+1o(8-l2)% to X').numbers, [10]);
+  assert.deepEqual(template('l5% increased X').numbers, [15]);
+  assert.equal(lexicon.findType('waystone (tier l5)').type, 'Waystone (Tier 15)');
+  assert.equal(read([...items.gem.slice(0, 1), { ...items.gem[2], text: 'level: i2' }]).properties.level, 12);
 });
 
 test('turns "reduced" into a negative "increased", unless that is how the site lists it', () => {

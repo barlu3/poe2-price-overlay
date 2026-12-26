@@ -15,6 +15,7 @@ const COLOURS = {
   pale: [184, 218, 241],
   rare: [255, 250, 110],
   unique: [255, 128, 32],
+  currency: [255, 237, 194],
   red: [235, 0, 0],
   gem: [43, 255, 245],
 };
@@ -36,12 +37,13 @@ export function drawWindow(width = 1000, height = 1080) {
 }
 
 /**
- * @param lines  as in ../items.js, with texts that are on the sheet
+ * @param lines     as in ../items.js, with texts that are on the sheet
+ * @param isFramed  false for a tooltip whose frame can't be recognised
+ * @param width     otherwise as wide as the longest line needs
  * @returns { x, y, width, height } of the tooltip
  */
-export function drawTooltip(window, x, y, lines) {
+export function drawTooltip(window, x, y, lines, { isFramed = true, width = Math.max(...lines.map(({ text }) => widthOf(text))) + 42 } = {}) {
   const title = lines.filter(({ inFrame }) => inFrame);
-  const width = Math.max(...lines.map(({ text }) => widthOf(text))) + 42;
   const tall = title.length === 1 ? 36 : 58;
   const middle = Math.round(x + width / 2);
   const places = [];
@@ -54,19 +56,8 @@ export function drawTooltip(window, x, y, lines) {
   const height = baseline + 12 - y;
 
   // The body lets the scenery shine through, the frame doesn't.
-  for (let row = y + tall; row < y + height; row++) for (let at = x; at < x + width; at++) dim(window, at, row, 0.18);
-  const colour = FRAMES[title[0].colour];
-  for (let row = 0; row < tall; row++) {
-    const fromEnd = tall - row;
-    const light = TOP[row] ?? (fromEnd <= BOTTOM.length ? BOTTOM[BOTTOM.length - fromEnd] : 18);
-    for (let at = 0; at < width; at++) {
-      // A diamond at both ends, where the real ones have ornaments
-      const fromSide = Math.min(at, width - 1 - at);
-      const ring = Math.abs(fromSide - 18) + Math.abs(row - tall / 2) * 0.7;
-      const strength = fromSide < 38 ? 120 + 100 * Math.sin(ring / 2.5) : light;
-      paint(window, x + at, y + row, colour.map((part) => (part * strength) / 255));
-    }
-  }
+  for (let row = isFramed ? y + tall : y; row < y + height; row++) for (let at = x; at < x + width; at++) dim(window, at, row, 0.18);
+  if (isFramed) drawFrame(window, x, y, width, tall, FRAMES[title[0].colour]);
   for (const line of places) {
     if (line.startsSection && !line.inFrame && line !== places[title.length]) separate(window, middle, line.baseline - 24);
     write(window, middle, line.baseline, line);
@@ -74,18 +65,44 @@ export function drawTooltip(window, x, y, lines) {
   return { x, y, width, height };
 }
 
-/** A gem has no frame, but an icon, and its text starts at the left. */
-export function drawGemTooltip(window, x, y, [title, ...lines]) {
+/** Lines at the top and bottom with darkness in between, and a diamond at both ends, where the real ones have ornaments. */
+function drawFrame(window, x, y, width, tall, colour, ends = 38) {
+  for (let row = 0; row < tall; row++) {
+    const fromEnd = tall - row;
+    const light = TOP[row] ?? (fromEnd <= BOTTOM.length ? BOTTOM[BOTTOM.length - fromEnd] : 18);
+    for (let at = 0; at < width; at++) {
+      const fromSide = Math.min(at, width - 1 - at);
+      const ring = Math.abs(fromSide - 18) + Math.abs(row - tall / 2) * 0.7;
+      const strength = fromSide < ends ? 120 + 100 * Math.sin(ring / 2.5) : light;
+      paint(window, x + at, y + row, colour.map((part) => (part * strength) / 255));
+    }
+  }
+}
+
+/**
+ * A gem has no frame, but an icon, and its text starts at the left.
+ * @param looksFramed  whether what is behind its name happens to look like a frame
+ */
+export function drawGemTooltip(window, x, y, [title, ...lines], { looksFramed = false } = {}) {
   const height = 200;
   for (let row = y; row < y + height; row++) for (let at = x; at < x + 520; at++) dim(window, at, row, 0.18);
-  for (let row = 8; row < 52; row++) for (let at = 8; at < 52; at++) paint(window, x + at, y + row, [40, 60, 90 + ((row * at) % 160)]);
-  write(window, x + 64 + widthOf(title.text) / 2, y + 28, { ...title, colour: 'gem' }, 1.086);
+  for (let row = 8; row < 55; row++) for (let at = 8; at < 55; at++) paint(window, x + at, y + row, [40, 60, 90 + ((row * at) % 160)]);
+  const middle = x + 64 + widthOf(title.text) / 2;
+  if (looksFramed) drawFrame(window, x + 10, y + 3, 2 * (middle - x - 10), 36, FRAMES.neutral, 0);
+  write(window, middle, y + 28, { ...title, colour: 'gem' }, 1.086);
   let baseline = y + 58;
   for (const line of lines) {
     baseline += line.startsSection ? 28 : 24;
     write(window, x + 8 + widthOf(line.text) / 2, baseline, line);
   }
   return { x, y, width: 520, height };
+}
+
+/** Text that belongs to no tooltip, such as a label or a list, whose lines are further apart. */
+export function drawText(window, x, y, lines, colour = 'neutral') {
+  const width = Math.max(...lines.map(widthOf)) + 16;
+  for (let row = y; row < y + lines.length * 27 + 4; row++) for (let at = x; at < x + width; at++) dim(window, at, row, 0.1);
+  lines.forEach((text, i) => write(window, x + 8 + widthOf(text) / 2, y + 20 + i * 27, { text, colour }));
 }
 
 /** The thin line between two sections, brightest in the middle. */

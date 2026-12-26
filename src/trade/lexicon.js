@@ -25,6 +25,16 @@ export const plain = (text) =>
     .replace(/\s+/g, ' ')
     .trim();
 
+/** The names in the prices from poe2scout, for learn(). They may be newer than those in names.json. */
+export function namesIn({ items, uniques }) {
+  const namesOf = (test) => items.filter(({ category }) => test(category === 'lineagesupportgems')).map(({ name }) => name);
+  return {
+    types: namesOf((isGem) => !isGem),
+    gems: namesOf((isGem) => isGem),
+    uniques: (uniques?.items ?? []).map(({ name, type }) => ({ name, type })),
+  };
+}
+
 export class Lexicon {
   #uniques = new Map(); // name -> [{ name, type }], as many uniques exist on several bases
   #types = new Map(); // name -> { type, isGem }
@@ -60,10 +70,13 @@ export class Lexicon {
   /**
    * Adds names from another source that are not in the file, such as those of a new league.
    * @param types    ["Divine Orb"]
+   * @param gems     ["Dialla's Desire"]
    * @param uniques  [{ name, type }]
    */
-  learn({ types, uniques }) {
-    for (const type of types) if (!this.#types.has(plain(type))) this.#types.set(plain(type), { type, isGem: false });
+  learn({ types, gems, uniques }) {
+    for (const [names, isGem] of [[types, false], [gems, true]]) {
+      for (const type of names) if (!this.#types.has(plain(type))) this.#types.set(plain(type), { type, isGem });
+    }
     for (const { name, type } of uniques) if (!this.#uniques.has(plain(name))) this.#uniques.set(plain(name), [{ name, type }]);
   }
 
@@ -103,8 +116,8 @@ export class Lexicon {
   /** "Waystone (Tier 15)" is one letter away from "(Tier 16)", so numbers have to be the same. */
   #closestType(text) {
     const read = tellApart(text);
-    const numbers = String(read.match(/\d+/g));
-    return closest(this.#types, read, (_, key) => String(key.match(/\d+/g)) === numbers);
+    const numbers = numbersIn(read);
+    return closest(this.#types, read, (_, key) => numbersIn(key) === numbers);
   }
 
   /** The item type inside a magic item's name, such as "Ruby Ring" in "Flaming Ruby Ring of the Lynx". */
@@ -170,12 +183,17 @@ export function template(text) {
 }
 
 /** The game's font draws 0 like a small o and 1 much like an i or l. What surrounds them decides. */
-function tellApart(text) {
+export function tellApart(text) {
   return text
     .replace(/(?<=[\d.+(-])o(?![a-z])/g, '0')
-    .replace(/(?<=[\d.+(-])[il](?![a-z])/g, '1')
+    .replace(/(?<=[\d.+(-])[il](?![a-z])|(?<![a-z])[il](?=\d)/g, '1')
     .replace(/(?<=[a-z])0|0(?=[a-z]{2})/g, 'o')
     .replace(/(?<=[a-z])1(?=[a-z ]|$)/g, 'l');
+}
+
+/** All numbers in a name, also a Roman one at its end, as in "Aftershock II". An I looks much like an l. */
+function numbersIn(name) {
+  return String(name.match(/\d+| [ivl]+$/g)).replaceAll('l', 'i');
 }
 
 /** The entry whose key is nearest to a text, unless even that one is too different. */

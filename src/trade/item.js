@@ -3,7 +3,7 @@
 // Everything is checked against the names that exist (see lexicon.js). A line that is not among
 // them, like the flavour text of a unique, is left out rather than guessed at.
 
-import { distance, plain } from './lexicon.js';
+import { distance, plain, tellApart } from './lexicon.js';
 
 // What the game calls a kind of item -> the trade site's category
 const CATEGORIES = {
@@ -43,6 +43,10 @@ const CATEGORIES = {
   tablet: 'map.tablet',
   waystone: 'map.waystone',
 };
+
+// What an item has right below its name: the above, or this for all others, such as currency, runes, flasks,
+// what opens a trial, and logbooks, which are a kind of their own.
+const KINDS = { ...CATEGORIES, 'stack size': true, flask: true, 'area level': true, 'expedition logbook': true };
 
 const RARITY_OF_COLOUR = { neutral: 'normal', magic: 'magic', rare: 'rare', unique: 'unique', currency: 'currency', quest: 'quest' };
 
@@ -97,6 +101,21 @@ export function readItem(lines, lexicon) {
 }
 
 /**
+ * What a single line of a tooltip says about what the item is.
+ * @returns "gem" or "item" if it is the name of one, "class" if it is what other items have right below
+ *          their name, such as "Boots", "Boots: Item Level 83" or "Stack Size: 3/20", or null
+ */
+export function kindOf(text, lexicon) {
+  const label = plain(text).split(':')[0];
+  const type = lexicon.findType(text);
+  // "Spar" is a gem, not a misread "Spear". But "Ring" is in both lists, and it is the kind of all rings.
+  const isName = type && plain(type.type) === plain(text) && !Object.hasOwn(KINDS, label);
+  if (!isName && lookUp(KINDS, label)) return 'class';
+  if (type) return type.isGem ? 'gem' : 'item';
+  return lexicon.findUnique(text) ? 'item' : null;
+}
+
+/**
  * An offer on the trade site as an item, to compare it with the one in front of the player.
  * @param offer  from TradeSite.offers()
  * @param like   the player's item, which is of the same kind
@@ -113,6 +132,13 @@ export function readOffered({ properties, mods, isCorrupted }, { rarity, categor
 }
 
 function readTitle(item, [first, second], lexicon) {
+  // Gems are the only items without a frame, and their names aren't in the colour of a rarity.
+  const gem = second ? null : lexicon.findType(first);
+  if (gem?.isGem) {
+    Object.assign(item, { rarity: 'gem', type: gem.type });
+    return true;
+  }
+
   if (item.rarity === 'unique') {
     // An unidentified unique only shows its base. Some bases belong to a single unique.
     const found = second ? lexicon.findUnique(first, second) : lexicon.uniquesOf(lexicon.findType(first)?.type);
@@ -132,8 +158,6 @@ function readTitle(item, [first, second], lexicon) {
   // Rare equipment is compared by its kind and modifiers, so that works without the exact base.
   if (!found) return isNamed && item.category !== null;
   item.type = found.type;
-  // Gems are the only items without a frame, and their names aren't in the colour of a rarity.
-  if (found.isGem) item.rarity = 'gem';
   return true;
 }
 
@@ -195,7 +219,7 @@ function lookUp(table, text) {
 
 /** "Quality: +20%", "Physical Damage: 24-51", or "Item Level 83" behind the kind of item. */
 function readProperty(item, line) {
-  const text = plain(line);
+  const text = tellApart(plain(line));
   if (text.startsWith('requires')) return true;
   const level = text.match(/item level:? (\d+)/);
   if (level) {

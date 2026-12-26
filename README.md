@@ -57,6 +57,15 @@ quantity box, and the bottom bar shows what that many are worth in each currency
 
 You can keep Ctrl held and tap D or G over several items in a row.
 
+If **Ctrl+D** doesn't find the item:
+
+- **No item found here:** the item's description wasn't open at that moment. Hover the item until it
+  shows, then press the key again.
+- **“…” isn't an item this app knows:** this is the name in the description beside the cursor, but it is
+  missing in the app's list. New leagues bring items that the app can't know yet. If that isn't the
+  name of your item, the app has read the wrong text. A screenshot of the whole game window with the
+  description open helps to find out why.
+
 ### What you need
 
 - Windows 10 or 11, with the game set to **Windowed Fullscreen** or Windowed. Nothing can be drawn
@@ -308,8 +317,15 @@ line with a small neural network made for the game's font. Windows' own text rec
 ones stumble over that font, whose digits look like small capitals. What it read is then matched with
 the names of all items and modifiers, which corrects single misread letters.
 
-The app learns the names of new currency and uniques from poe2scout. New bases and modifiers, which
-come with big patches, need a new `names.json`: see `dev/names/README.md`.
+Gems have no such frame, and other things can have one, such as the title of a shop's window. So the
+reader doesn't trust a frame alone: the line below has to be what items have there, such as "Boots" or
+"Stack Size", or the app has to know the name. If there is no such frame beside the cursor, it goes
+through all the text on the screen, one block of lines after the other, beginning beside the cursor.
+The first name of an item with a description below it is the one. Stash tabs, labels and lists of names
+don't count, whatever their colour.
+
+The app learns the names of new currency and uniques from poe2scout. New bases, gems and modifiers,
+which come with big patches, need a new `names.json`: see `dev/names/README.md`.
 
 All requests are made by the main process. The two services don't allow them from other web pages,
 and this keeps the page itself without any network access except for item icons.

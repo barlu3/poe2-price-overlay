@@ -16,7 +16,7 @@ import { findItem, fold } from '../shared/pricing.js';
 import { DAY, average, demandAt, estimate } from './estimate.js';
 import { canChooseBase, describeFilters, filtersOf, firstEdits } from './filters.js';
 import { readItem, readOffered } from './item.js';
-import { Lexicon } from './lexicon.js';
+import { Lexicon, namesIn } from './lexicon.js';
 import { pageFor } from './page.js';
 import { buildEdited, buildForOffer, buildSearch } from './search.js';
 import { TooComplexError, TradeError } from './site.js';
@@ -70,7 +70,7 @@ export class PriceCheck {
    */
   identify(lines, dataset) {
     if (dataset && dataset !== this.#learnedFrom) {
-      this.#lexicon.learn({ types: dataset.items.map(({ name }) => name), uniques: dataset.uniques?.items ?? [] });
+      this.#lexicon.learn(namesIn(dataset));
       this.#learnedFrom = dataset;
     }
     return readItem(lines, this.#lexicon);
