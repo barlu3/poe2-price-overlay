@@ -11,11 +11,8 @@
 // (https://www.pathofexile.com/developer/docs) So nothing but the hotkey may call press().
 
 import { EventEmitter } from 'node:events';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 
-// A window that was just hidden stays on the screen until Windows draws the next frame.
-const TWO_FRAMES = 35;
 // A hand resting on the mouse moves it a little. The smallest slots in the game, those of a quad
 // tab, are more than 20 pixels wide.
 const STILL = 6;
@@ -61,15 +58,23 @@ export class ItemCheck extends EventEmitter {
 
   /** @param shown  the item in the panel. If it turns out to be the same, this is a second press */
   async #lookUp(cursor, shown) {
-    // Whatever the overlay shows would be in the picture, and may cover the tooltip.
-    const hidden = this.overlay.mode === 'hidden' ? null : this.overlay.hide().then(() => sleep(TWO_FRAMES));
+    // Whatever the overlay shows would be in the picture, and may cover the tooltip. So would a panel
+    // that has only just been closed, because the player moved on to the next item.
+    const gone = this.overlay.hide();
     this.#controller?.abort();
     this.#controller = new AbortController();
     const { signal } = this.#controller;
     const latest = { cursor, number: ++this.#count, item: null, league: null, dataset: null, content: null, edits: null, isPressedAgain: false };
     this.#latest = latest;
-    await hidden;
-    if (signal.aborted) return;
+    // The player may go on to something else at any time, and then this isn't needed any more.
+    const isOver = () => {
+      if (signal.aborted) return true;
+      if (this.overlay.mode === 'hidden' && this.game.hasFocus && !this.overlay.hasLeft(cursor)) return false;
+      this.#latest = null; // or the next press here would only count as the second one
+      return true;
+    };
+    await gone;
+    if (isOver()) return;
 
     const { bounds } = this.game;
     let box = null;
@@ -86,15 +91,13 @@ export class ItemCheck extends EventEmitter {
         this.log('the picture of the game is black');
         return show({ problem: 'The game can’t be seen from outside. Set its display mode to “Windowed Fullscreen” in the graphics options.' });
       }
-      const tooltip = await this.reader.read(picture, this.game.toPicture(cursor));
-      if (signal.aborted) return;
-      // The player may have gone on to something else while it was being read.
-      if (this.overlay.mode !== 'hidden' || !this.game.hasFocus || this.overlay.hasLeft(cursor)) {
-        this.#latest = null;
-        return;
-      }
+      const at = this.game.toPicture(cursor);
+      const tooltip = await this.reader.read(picture, at, this.prices.dataset);
+      if (isOver()) return;
+      const place = ({ x, y }) => `${Math.round(x)},${Math.round(y)}`;
+      const where = `with the cursor at ${place(at)} in ${picture.width}x${picture.height}`;
       if (!tooltip) {
-        this.log('no item tooltip found in the picture');
+        this.log(`no item found ${where}`);
         return show({ problem: 'No item found here. Hover it until its description shows, then press the key again.' });
       }
       const scale = bounds.width / picture.width;
@@ -104,7 +107,7 @@ export class ItemCheck extends EventEmitter {
       const item = this.check.identify(tooltip.lines, dataset);
       if (!item) {
         const title = tooltip.lines.filter(({ inFrame }) => inFrame).map(({ text }) => text).join(', ');
-        this.log(`not a known item: ${title}`);
+        this.log(`not a known item: ${title}, read at ${place(tooltip.box)} ${where}`);
         return show({ problem: `“${title}” isn’t an item this app knows.` });
       }
 

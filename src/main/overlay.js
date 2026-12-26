@@ -19,6 +19,8 @@ const PAGE = fileURLToPath(new URL('../renderer/index.html', import.meta.url));
 // Card and check belong to the item under the cursor, so they go away once the cursor leaves.
 const LEASH = 48;
 const LEASH_CHECK = 50;
+// A window that was just hidden stays on the screen until Windows draws the next frame.
+const TWO_FRAMES = 35;
 
 /**
  * Emits "focus" and "blur" with the window, "modifierUp" when Ctrl, Shift or Alt is released in
@@ -31,6 +33,7 @@ export class Overlay extends EventEmitter {
 
   #leash;
   #view = { mode: 'hidden' };
+  #gone = Promise.resolve();
 
   constructor() {
     super();
@@ -150,8 +153,16 @@ export class Overlay extends EventEmitter {
     this.window.focus();
   }
 
-  async hide() {
-    if (this.mode === 'hidden') return;
+  /**
+   * The mode changes at once, but what was shown stays on the screen for a moment longer.
+   * @returns a promise for the end of that moment, also for those who only call this in the middle of it
+   */
+  hide() {
+    if (this.mode !== 'hidden') this.#gone = this.#close();
+    return this.#gone;
+  }
+
+  async #close() {
     this.#leaveItem();
     this.mode = 'hidden';
     this.window.setIgnoreMouseEvents(true);
@@ -161,6 +172,7 @@ export class Overlay extends EventEmitter {
     await Promise.race([new Promise((resolve) => this.once('blank', resolve)), sleep(150)]);
     if (this.mode !== 'hidden') return; // opened again in the meantime
     this.window.hide();
+    await sleep(TWO_FRAMES);
   }
 
   #leaveItem() {

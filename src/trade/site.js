@@ -140,8 +140,9 @@ export class TradeSite {
 
 const busy = (wait) => new TradeError(`The trade site allows no more searches for ${Math.ceil(wait / 1000)} seconds.`);
 
-// The kinds of modifiers that differ between two copies of an item, as the site calls them.
-const ROLLED = ['explicit', 'fractured', 'desecrated', 'crafted'];
+// The kinds of modifiers that differ between two copies of an item, as the site calls them. Those of
+// relics have a kind of their own, after the Sanctum in which they are used.
+const ROLLED = ['explicit', 'fractured', 'desecrated', 'crafted', 'sanctum'];
 
 /**
  * @returns { id, amount, currency, listedAt, account, seller, name, type, base, itemLevel, gemLevel,

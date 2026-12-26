@@ -37,7 +37,7 @@ function finish(problem) {
   process.exit(failed.length ? 1 : 0);
 }
 process.on('uncaughtException', finish); process.on('unhandledRejection', finish);
-setTimeout(() => finish(new Error('the time limit')), wine ? 175_000 : 400_000).unref();
+setTimeout(() => finish(new Error('the time limit')), wine ? 280_000 : 560_000).unref();
 async function until(what, test, ms = 15_000) {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(40)) { try { const v = await test(); if (v) return v; } catch {} }
   throw new Error(`timed out waiting for ${what}`);
@@ -232,7 +232,7 @@ async function beside(name) {
   const ok = gap > -8 * K && gap < 70 * K && Math.abs(top - ty) < 20 * K && left >= 0 && top >= 0 && left + w <= W && top + h <= H;
   return { ok, gap: Math.round(gap), panel: [left, top, w, h].map(Math.round), tooltip: [tx, ty, tw].map(Math.round) };
 }
-const SEEN = ["Atziri's Disdain", 'from', 'How well it rolled: 53%', '+58 to maximum Mana', '20%', 'No estimate for these rolls', 'Cheapest offer each day', 'again to change the search', 'poe2scout'], LIVE = ["Atziri's Disdain", '≈', 'Good estimate', 'How well it rolled: 53%', 'With any rolls from', 'Cheapest offers since yesterday', 'rolled', 'ago', 'Instant buyouts'];
+const SEEN = ["Atziri's Disdain", 'from', 'How well it rolled: 53%', '+58 to maximum Mana', '20%', 'No estimate for these rolls', 'Cheapest offer each day', 'again to change the search', 'poe2scout'], LIVE = ["Atziri's Disdain", '≈', 'Good estimate', 'How well it rolled: 53%', 'With any rolls from', 'Demand: ', 'since yesterday', 'Cheapest comparable since yesterday', 'rolled', 'ago', 'Instant buyouts'];
 const limits = (query) => query?.stats.flatMap((group) => group.filters).map(({ value }) => value.min).join(' '); // what the search asks for
 if (ONLY !== 'old') {
 part('value of an item, from a picture of the game');
@@ -279,6 +279,18 @@ await reset(); await move(POINT.ring); await sleep(300); await tap('ctrl+d'); ch
 await reset(); await tap('ctrl+d'); check('says so if there is no item', await says('No item found here'), (await ui()).check);
 await reset(); await move(ITEM.perfectChaos); await tap('ctrl+g'); check('Ctrl+G still shows its card', await mode('card') && (await ui()).card.includes('Perfect Chaos Orb'), await ui());
 
+part('straight from one item to the next');
+// The panel of the last item must be gone from the picture of the next one, however quickly the player goes on.
+const NAMES = { unique: "Atziri's Disdain", currency: "Gemcutter's Prism", gem: 'Herald of Thunder', ring: 'Cataclysm Turn' }, logged = () => { try { return fs.readFileSync(path.join(data, 'overlay.log'), 'utf8').split('\n').filter((l) => /not a known item|no item found/.test(l)); } catch { return []; } };
+for (const wait of [40, 90, 160]) {
+  const wrong = [], took = []; const logBefore = logged().length;
+  for (const [from, to] of [['unique', 'gem'], ['gem', 'ring'], ['ring', 'currency'], ['currency', 'unique'], ['unique', 'ring'], ['ring', 'gem']]) {
+    await reset(); await move(POINT[from]); await sleep(300); await tap('ctrl+d', 45); if (!await says(NAMES[from])) { wrong.push(`${from}: ${(await ui()).check.slice(0, 80)}`); continue; } await sleep(200);
+    await ask(`move ${POINT[to].join(' ')}`); await sleep(wait); const start = Date.now(); await tap('ctrl+d', 45); const ok = await says(NAMES[to], 3000); took.push(Date.now() - start); if (!ok) wrong.push(`${from} -> ${to}: ${(await ui()).mode} ${(await ui()).check.slice(0, 80)}`);
+  }
+  check(`the next item is right with a press ${wait} ms after the cursor got there`, !wrong.length, [...wrong, ...logged().slice(logBefore)]); say(`     shown after ${took.join(', ')} ms`);
+}
+
 part('live offers in the panel, once switched on');
 await reset(); await tap('ctrl+g'); await mode('table'); await sleep(400); await page(() => document.querySelector('#settings-button').click()); await sleep(200); check('the switch is off at first', (await page(() => document.querySelector('#offers-in-panel').checked)) === false); await page(() => document.querySelector('#offers-in-panel').click()); await sleep(300); await shot('12-settings');
 check('and stays on', (await page(() => document.querySelector('#offers-in-panel').checked)) === true && JSON.parse(fs.readFileSync(path.join(data, 'settings.json'), 'utf8')).offersInPanel === true);
@@ -286,12 +298,12 @@ await page(() => document.querySelector('#checkHotkey').click()); await sleep(20
 await press('esc'); await press('esc'); await mode('hidden'); await sleep(600); await move(POINT.unique); await sleep(300); const again = Date.now(); await tap('f8', 45); check('the new key shows the value and the offers', await says(LIVE), [(await ui()).mode, (await ui()).check]); say(`     after ${Date.now() - again} ms`); await sleep(300); await shot('13-live');
 const query = searches()[0]?.body.query; check('found with a search for exactly this item', query?.name === "Atziri's Disdain" && query?.type === 'Gold Circlet' && limits(query) === '54 15 32', query); say(`     asked as ${searches()[0]?.headers['user-agent']}`); const before = searches().length;
 await reset(); await move(POINT.unique); await sleep(300); await tap('f8', 45); check('looking again shows the same', await says(LIVE), (await ui()).check); check('without searching again', searches().length === before, searches().length - before);
-const first = searches().length; await reset(); await move(POINT.ring); await sleep(300); await tap('f8'); check('estimates what a rare item is worth from similar ones', await says(['Cataclysm Turn', '≈', 'estimate. The', 'Compared with', 'similar in', '+105% total Elemental Resistance', 'Cheapest offers since yesterday', 'Instant buyouts']) && /\d% (better|worse)|as good/.test((await ui()).check), (await ui()).check); check('with a search for its most valuable modifiers', limits(searches()[first]?.body.query) === '12 22 126 10', limits(searches()[first]?.body.query)); await shot('13-live-ring');
+const first = searches().length; await reset(); await move(POINT.ring); await sleep(300); await tap('f8'); check('estimates what a rare item is worth from similar ones', await says(['Cataclysm Turn', '≈', 'estimate. The', 'Demand: ', 'similar on sale', 'Compared by', '+105% total Elemental Resistance', 'Cheapest comparable since yesterday', 'Instant buyouts']) && /\d% match/.test((await ui()).check), (await ui()).check); check('with a search for its most valuable modifiers', limits(searches()[first]?.body.query) === '12 22 126 10', limits(searches()[first]?.body.query)); await shot('13-live-ring');
 await reset(); await move(POINT.gem); await sleep(300); await tap('f8'); check('reads a gem and its level', await says(['Herald of Thunder', '≈', 'ago']) && searches().at(-1).body.query.filters.misc_filters.filters.gem_level.min === 12, [(await ui()).check, searches().at(-1)?.body.query]);
 // ---- changing the search with the real mouse and keyboard
 const inEditor = (selector, n = 0) => page(`() => { const r = document.querySelectorAll(${JSON.stringify(selector)})[${n}]?.getBoundingClientRect(); return r && [r.x + r.width / 2, r.y + r.height / 2].map((v) => v * devicePixelRatio); }`);
 const at = async (selector, n = 0) => { const p = await inEditor(selector, n), o = (await windows()).find((w) => w.title === TITLE); return [Math.round(o.area[0] + p[0]), Math.round(o.area[1] + p[1])]; };
-await reset(); await move(POINT.ring); await sleep(300); mark(); await tap('f8'); await says(['Cataclysm Turn', 'Compared with']); await sleep(400); await tap('f8');
+await reset(); await move(POINT.ring); await sleep(300); mark(); await tap('f8'); await says(['Cataclysm Turn', 'Compared by']); await sleep(400); await tap('f8');
 check('a second press opens the editor and takes the focus', await soon(async () => (await ui()).mode === 'edit' && !gameHasFocus()), [(await ui()).mode, await ask('front')]); await sleep(400);
 await move(NOTHING); await sleep(700); check('it stays when the cursor leaves the item', (await ui()).mode === 'edit', (await ui()).mode);
 const n0 = searches().length; await clickAt(await at('.line input[type=checkbox]', 1)); await clickAt(await at('.line input[type=number]', 0)); await sleep(150); await press('9'); await press('0'); await sleep(200);

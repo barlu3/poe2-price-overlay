@@ -16,7 +16,7 @@ test('reads what an offer is, whether the site sends its modifiers as text or as
   const offers = () => [
     {
       amount: 3, currency: 'divine', minutes: 5, type: 'Flaming Ruby Ring of the Lynx', base: 'Ruby Ring', seller: 'Mira',
-      mods: ['+31% to Lightning Resistance', '+80 to maximum Life'], stats: ['desecrated.stat_1', 'explicit.stat_2'], runes: ['+12% to Cold Resistance'], properties: { 'Evasion Rating': 637 },
+      mods: ['+31% to Lightning Resistance', '+80 to maximum Life'], stats: ['sanctum.stat_3', 'rune.stat_4', 'desecrated.stat_1', 'explicit.stat_2'], runes: ['+12% to Cold Resistance'], properties: { 'Evasion Rating': 637 },
     },
   ];
   const { site } = await setUp(t, { offers });
@@ -24,7 +24,7 @@ test('reads what an offer is, whether the site sends its modifiers as text or as
   assert.deepEqual([offer.amount, offer.currency, offer.isCorrupted], [3, 'divine', false]);
   assert.ok(Math.abs(Date.now() - offer.listedAt - 5 * 60_000) < 5000);
   assert.deepEqual([offer.account, offer.seller, offer.type, offer.base], ['Mira#1234', 'Mira', 'Flaming Ruby Ring of the Lynx', 'Ruby Ring']);
-  assert.deepEqual([offer.itemLevel, offer.gemLevel, offer.stats], [82, null, ['explicit.stat_2', 'desecrated.stat_1']]);
+  assert.deepEqual([offer.itemLevel, offer.gemLevel, offer.stats], [82, null, ['explicit.stat_2', 'desecrated.stat_1', 'sanctum.stat_3']], 'but no runes, which anybody can add');
   assert.deepEqual(offer.properties, ['Evasion Rating: 637']);
   assert.deepEqual(offer.mods, [
     { text: '+31% to Lightning Resistance', source: 'explicit' },

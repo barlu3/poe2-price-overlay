@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readItem, readOffered } from '../src/trade/item.js';
 import { Lexicon } from '../src/trade/lexicon.js';
-import { compare, isRolled, rangesOf, rollsOf, traitsOf } from '../src/trade/traits.js';
+import { compare, isRolled, leastOf, rangesOf, rollsOf, traitsOf } from '../src/trade/traits.js';
 import * as items from './items.js';
 
 const lexicon = new Lexicon(items.names);
@@ -109,7 +109,7 @@ test('only items with modifiers of their own need a comparison', () => {
 /** An offer as the trade site has it. */
 const offer = (mods, properties = [], extra = {}) => ({ properties, isCorrupted: false, mods: mods.map((text) => ({ text, source: 'explicit' })), ...extra });
 
-test('says how an offer compares with the item', () => {
+test('says how much of what counts on the item an offer has', () => {
   const ring = read(withMods(items.rareRing, '+50% to fire resistance', '+60 to maximum life'));
   const mine = traitsOf(ring, findTotal);
   const against = (...mods) => Math.round(compare(mine, readOffered(offer(mods), ring, lexicon), findTotal) * 100);
@@ -117,8 +117,23 @@ test('says how an offer compares with the item', () => {
   assert.equal(against('+45% to Fire Resistance', '+54 to maximum Life'), 90);
   assert.equal(against('+60 to maximum Life'), 47, 'without the heavier one, there is less than half of it');
   assert.equal(against('+100% to Fire Resistance', '+60 to maximum Life'), 113, 'twice as much of one thing isn’t twice as good');
-  assert.ok(against('+50% to Fire Resistance', '+60 to maximum Life', '20% increased Rarity of Items found') > 150, 'one more that carries the price');
-  assert.equal(against('+50% to Fire Resistance', '+60 to maximum Life', '20% increased Light Radius'), 100);
+  assert.equal(against('+50% to Fire Resistance', '+60 to maximum Life', '20% increased Rarity of Items found'), 100, 'whoever needs the resistances has no use for rarity');
+});
+
+test('nothing else makes up for the resistances that an offer lacks', () => {
+  // A player saw the second ring called 36% better than the first, though it cost a twelfth.
+  const ring = read(items.craftedRing);
+  const mine = traitsOf(ring, findTotal);
+  assert.deepEqual(mine.map(({ name, value }) => [name, value]), [['#% total Elemental Resistance', 96], ['# total maximum Mana', 170], ['Adds # to # Lightning damage to Attacks', 16]]);
+  const { implicits, mods } = items.goldRing;
+  const gold = readOffered({ properties: [], mods: [...implicits.map((text) => ({ text, source: 'implicit' })), ...mods.map((text) => ({ text, source: 'explicit' }))] }, ring, lexicon);
+  const match = compare(mine, gold, findTotal);
+  assert.equal(Math.round(match * 100), 76);
+  assert.ok(match < leastOf(ring));
+});
+
+test('of a jewel, less may be missing than of other items', () => {
+  assert.ok(leastOf({ category: 'jewel' }) > leastOf({ category: 'accessory.ring' }));
 });
 
 test('an item compares with itself as just as good', () => {

@@ -53,8 +53,9 @@ export function buildEdited(item, filters, { lines, ...choices }, { isLight = fa
  * seller: the trade site has a button for it on every offer, and no other program may press it.
  *
  * The price is left out, as the seller may have changed it by now. The modifiers have to be there,
- * whatever their values: somebody who sells several items of the same base and level will hardly
- * have two with all of the same.
+ * whatever their values: somebody who sells several rare items of the same base and level will hardly
+ * have two with all of the same. Two copies of a unique do have the same, and gems have none, so for
+ * those the page may show more than one. The panel tells the player which price to look for then.
  * @param offer  from TradeSite.offers()
  * @param item   the player's, which is of the same kind
  */

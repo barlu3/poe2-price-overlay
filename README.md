@@ -57,6 +57,15 @@ quantity box, and the bottom bar shows what that many are worth in each currency
 
 You can keep Ctrl held and tap D or G over several items in a row.
 
+If **Ctrl+D** doesn't find the item:
+
+- **No item found here:** the item's description wasn't open at that moment. Hover the item until it
+  shows, then press the key again.
+- **“…” isn't an item this app knows:** this is the name in the description beside the cursor, but it is
+  missing in the app's list. New leagues bring items that the app can't know yet. If that isn't the
+  name of your item, the app has read the wrong text. A screenshot of the whole game window with the
+  description open helps to find out why.
+
 ### What you need
 
 - Windows 10 or 11, with the game set to **Windowed Fullscreen** or Windowed. Nothing can be drawn
@@ -97,12 +106,16 @@ After the second **Ctrl+D** every modifier of the item has a line with a tick, a
 - **Open trade site** shows the result in your browser. **Search** shows it in the panel, but only with
   [live offers](#estimates-from-live-offers-off-by-default) switched on.
 
-The offers in the panel have their price, how good they are compared to yours, item level, age and
-seller. Point at one to see its whole item, with your own roll beside each modifier: green is better
-than yours, red is worse.
+The offers in the panel have their price, match, item level, age and seller. Point at one to see its
+whole item, with your own roll beside each modifier: green is better than yours, red is worse.
+
+**Match** is how much of what counts on your item an offer has as well, and green means about as
+good. It says nothing about what only the offer has. A ring with 24% rarity and 36% resistances is no
+replacement for one with 96% resistances, although somebody else may pay more for it.
 
 If the trade site in your browser calls a search too complex, sign in there. It allows bigger
-searches then.
+searches then. When that happens to the panel, which is never signed in, the app adds up the totals
+itself. It goes through up to 50 of the cheapest offers and shows those that have what you asked for.
 
 ### Going to a seller's hideout
 
@@ -113,6 +126,8 @@ searches then.
 
 - The site shows that button only if you are signed in. Use the account you are playing on.
 - If the page finds nothing, the item was sold or taken down in the meantime.
+- Uniques, gems and plain bases can show up several times, if the seller has more of the same level. The
+  panel says which price to look for.
 - With live offers switched off, there are no offers in the panel. **Open trade site** gets you to a
   list of them, and each has the same button.
 
@@ -129,17 +144,19 @@ A roll has no price of its own. What it adds shows only in what others ask for i
 rolls, and the trade site is the only place that has those. With **Estimates from live offers**
 switched on in the settings, at the top right of the price table, the app looks there by itself. The
 panel then also shows a value for rare and magic items, for the rolls of a unique, and for everything
-else without a price, and the newest offers.
+else without a price. It says [whether such items sell](#demand), and lists the newest offers.
 
 This is how it gets from the rolls to a value:
 
 1. It sorts the modifiers by how much they matter for the price. That depends on what they are and
    how high they rolled. Life, resistances, damage and defences are added up first, as buyers do.
+   Crafted modifiers count like all others.
 2. It searches for items of the same kind that have the important ones at least 80% as high. Of
    several resistances, only the highest has to match. If there are more than 30 such items, it asks
    for higher rolls and more of the modifiers. If there are fewer than 3, it asks for less.
-3. It compares the 20 cheapest of them with the item, modifier by modifier, and keeps those that are
-   at most 10% worse overall.
+3. It compares the 20 cheapest of them with the item, modifier by modifier, and keeps those that
+   match by at least 80%. For jewels, relics, charms and tablets it is 90%, as they have so few
+   modifiers.
 4. The value is the middle one of the three cheapest that are left. If fewer than eight items came up
    at all, it is the cheapest one. Of so few, most are only still there because they cost too much.
 
@@ -148,15 +165,44 @@ With uniques it works the same way, by where each roll is between the worst and 
 | The panel says | When | How far off, in tests |
 | --- | --- | --- |
 | Good estimate | Uniques whose rolls the app knows | Half of them less than 1.4 times too high or low |
-| Rough estimate | Rare and magic items | Half of them less than 1.8 times, one in ten more than 3.5 times |
-| Very rough estimate | Fewer than three offers are as good, or they are only loosely similar | Half of them less than 2.6 times |
+| Rough estimate | Rare and magic items | Half of them less than 1.8 times, one in ten more than 4 times |
+| Very rough estimate | Fewer than three offers are as good, or they are only loosely similar | Half of them less than 2.3 times |
 | over 5 div | None of the offers is as good, so it is worth more than that | |
 
 **The tests used made-up markets**, in which the true value of every item is known. The real one may
 behave differently, so take the value of a rare item as a starting point. The app doesn't know which
 modifiers go well together, and it leaves out runes, since those could be put on any other item.
 
-It is off because GGG's [rules for tools](https://www.pathofexile.com/developer/docs) don't allow it:
+One cheap offer proves little. Pricing a whole stash tab at 1 Exalted Orb is
+[common advice](https://vulkk.com/2024/12/19/path-of-exile-2-trading-everything-you-need-to-know/), so
+a low price can also mean that nobody looked at the item. That is why the value comes from three
+offers.
+
+#### Demand
+
+GGG publishes what was sold in the last hour
+[only for the Currency Exchange](https://www.pathofexile.com/developer/docs/reference). **Ctrl+G** and
+**Ctrl+D** show it for everything that is traded there. For any other item, only the offers that are
+still there tell something:
+
+| Demand | When | Sold within a day, in tests |
+| --- | --- | --- |
+| low | An offer that is as good and costs no more than the value has been waiting for over a day | 2 in 10 |
+| high | There is none, and the three cheapest comparable offers are only hours old | 6 in 10 |
+| medium | Neither | 4 in 10 |
+| unclear | There are fewer than three comparable offers among the cheapest | |
+
+Here "as good" means a match of at least 90%, or for uniques, rolls that are as good. The panel says
+which offers it judges by. Below that is how many similar items are on sale, and how many of those
+were listed since yesterday. That is no sign of demand: they may be selling well or piling up.
+
+These tests used made-up markets as well, with different habits of buyers and sellers. The app shows no
+number of sales, because there is no way to work it out. The best guess from the offers was no better
+than always saying the same number.
+
+#### Why it is off
+
+GGG's [rules for tools](https://www.pathofexile.com/developer/docs) don't allow it:
 
 > It is against our Terms of Use (section 7i) to reverse-engineer endpoints outside of this
 > documentation.
@@ -271,8 +317,15 @@ line with a small neural network made for the game's font. Windows' own text rec
 ones stumble over that font, whose digits look like small capitals. What it read is then matched with
 the names of all items and modifiers, which corrects single misread letters.
 
-The app learns the names of new currency and uniques from poe2scout. New bases and modifiers, which
-come with big patches, need a new `names.json`: see `dev/names/README.md`.
+Gems have no such frame, and other things can have one, such as the title of a shop's window. So the
+reader doesn't trust a frame alone: the line below has to be what items have there, such as "Boots" or
+"Stack Size", or the app has to know the name. If there is no such frame beside the cursor, it goes
+through all the text on the screen, one block of lines after the other, beginning beside the cursor.
+The first name of an item with a description below it is the one. Stash tabs, labels and lists of names
+don't count, whatever their colour.
+
+The app learns the names of new currency and uniques from poe2scout. New bases, gems and modifiers,
+which come with big patches, need a new `names.json`: see `dev/names/README.md`.
 
 All requests are made by the main process. The two services don't allow them from other web pages,
 and this keeps the page itself without any network access except for item icons.

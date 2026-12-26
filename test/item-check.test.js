@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { ItemCheck } from '../src/main/item-check.js';
 
 const HERE = { x: 500, y: 300 };
@@ -9,17 +8,43 @@ const BESIDE = { x: 512, y: 308 }; // farther than a hand shakes, but still on t
 const THERE = { x: 900, y: 300 };
 const BOX = { x: 100, y: 50, width: 400, height: 300 };
 
+// Time only passes when a test says so. On a busy computer, real milliseconds can come out of order.
+const clock = { now: 0, sleepers: [] };
+const sleep = (ms) => new Promise((wake) => clock.sleepers.push({ at: clock.now + ms, wake }));
+async function pass(ms) {
+  const end = clock.now + ms;
+  for (;;) {
+    await new Promise(setImmediate); // until nothing is left that only waits for promises
+    const [next] = clock.sleepers.filter(({ at }) => at <= end).sort((a, b) => a.at - b.at);
+    if (!next) break;
+    clock.sleepers.splice(clock.sleepers.indexOf(next), 1);
+    clock.now = next.at;
+    next.wake();
+  }
+  clock.now = end;
+}
+
 const offer = (id) => ({ id: `offer ${id}`, page: `https://trade.example/offers/${id}` });
 
-/** The real ItemCheck between stand-ins. "under" is what the reader finds under the cursor. */
-function setUp({ under = 'Mageblood', league = 'Test League', readsFor = 0, offersInPanel = true } = {}) {
-  const world = { under, readsFor, pictures: 0, shown: [], opened: [], log: [], hasLeft: false, isBlack: false };
+/**
+ * The real ItemCheck between stand-ins. "under" is what the reader finds under the cursor. A panel stays
+ * on the screen for as long as it "closesFor", and "spoiled" counts the pictures with one in them.
+ */
+function setUp({ under = 'Mageblood', league = 'Test League', readsFor = 0, closesFor = 0, offersInPanel = true } = {}) {
+  const world = { under, readsFor, pictures: 0, spoiled: 0, shown: [], opened: [], log: [], hasLeft: false, isBlack: false };
 
+  let isOnScreen = false;
+  let gone = Promise.resolve();
+  const close = async () => {
+    if (closesFor) await sleep(closesFor);
+    if (overlay.mode === 'hidden') isOnScreen = false;
+  };
   const overlay = Object.assign(new EventEmitter(), {
     mode: 'hidden',
     hasLeft: () => world.hasLeft,
     showCheck(bounds, cursor, box, content) {
       overlay.mode = 'check';
+      isOnScreen = true;
       world.shown.push({ box, ...content });
     },
     updateCheck(content) {
@@ -31,10 +56,12 @@ function setUp({ under = 'Mageblood', league = 'Test League', readsFor = 0, offe
     showOpening() {
       overlay.mode = 'opening';
     },
-    async hide() {
+    hide() {
       const { mode } = overlay;
+      if (mode === 'hidden') return gone;
       overlay.mode = 'hidden';
       if (['check', 'edit'].includes(mode)) overlay.emit('checkClosed');
+      return (gone = close());
     },
   });
   const game = {
@@ -43,6 +70,7 @@ function setUp({ under = 'Mageblood', league = 'Test League', readsFor = 0, offe
     toPicture: (point) => point,
     takePicture() {
       world.pictures++;
+      if (isOnScreen) world.spoiled++;
       return { width: 2000, height: 1000, data: new Uint8Array(40_000).fill(world.isBlack ? 0 : 99) };
     },
   };
@@ -75,7 +103,7 @@ function setUp({ under = 'Mageblood', league = 'Test League', readsFor = 0, offe
   itemCheck.on('open', (page) => world.opened.push(page));
   const press = async (at, wait = 5) => {
     itemCheck.press(at);
-    await sleep(wait);
+    await pass(wait);
   };
   return Object.assign(world, { overlay, game, press, itemCheck });
 }
@@ -126,9 +154,9 @@ test('what the player changed goes into the page and the search', async () => {
   await world.press(HERE);
   await world.press(HERE);
   world.itemCheck.search({ min: 40 });
-  await sleep(5);
+  await pass(5);
   world.itemCheck.search({ min: 50 }); // before the first one was answered
-  await sleep(50);
+  await pass(50);
   assert.deepEqual(world.shown.slice(1).map(({ isSearching, total }) => [isSearching, total]), [[true, undefined], [true, undefined], [false, 50]]);
   assert.deepEqual([world.shown.at(-1).item.name, world.shown.at(-1).kind], ['Mageblood', 'same'], 'everything else is still there');
   world.itemCheck.change({ min: 60 });
@@ -155,7 +183,7 @@ test('so do those of the player’s own search, once they are there', async () =
   await world.press(HERE);
   await world.press(HERE);
   world.itemCheck.search({ min: 40 });
-  await sleep(40);
+  await pass(40);
   world.itemCheck.visit('offer first');
   assert.deepEqual(world.opened, [], 'the list has changed');
   world.itemCheck.visit('offer 40');
@@ -167,7 +195,7 @@ test('the app searches only if the player wants that, and only while the panel i
   await off.press(HERE);
   await off.press(HERE);
   off.itemCheck.search({ min: 1 });
-  await sleep(30);
+  await pass(30);
   assert.equal(off.shown.length, 1);
 
   const closed = setUp();
@@ -175,7 +203,7 @@ test('the app searches only if the player wants that, and only while the panel i
   await closed.press(HERE);
   closed.itemCheck.search({ min: 1 });
   await closed.overlay.hide();
-  await sleep(30);
+  await pass(30);
   closed.itemCheck.search({ min: 1 });
   closed.itemCheck.open(null);
   assert.deepEqual([closed.shown.length, closed.opened.length], [2, 0]);
@@ -198,6 +226,56 @@ test('a closed panel has to be opened again first', async () => {
   assert.deepEqual([world.opened.length, world.shown.length], [0, 2]);
 });
 
+test('the picture waits until the last panel is gone from the screen', async () => {
+  for (const isOpen of [true, false]) {
+    const world = setUp({ closesFor: 40 });
+    await world.press(HERE);
+    world.under = 'Headhunter';
+    if (!isOpen) world.overlay.hide(); // as soon as the cursor leaves the item, just before the press
+    await world.press(THERE, 39);
+    assert.equal(world.pictures, 1, 'the panel is still there');
+    await pass(5);
+    assert.deepEqual([world.pictures, world.spoiled], [2, 0]);
+    assert.deepEqual(world.shown.map(({ item }) => item.name), ['Mageblood', 'Headhunter']);
+  }
+});
+
+test('more presses in the meantime don’t take more pictures', async () => {
+  const world = setUp({ closesFor: 40 });
+  await world.press(HERE);
+  world.overlay.hide();
+  await world.press(THERE); // the player goes on before the picture
+  world.under = 'Headhunter';
+  await world.press(HERE);
+  await world.press(HERE, 60);
+  assert.deepEqual([world.pictures, world.spoiled], [2, 0]);
+  assert.deepEqual([world.shown.at(-1).item.name, world.overlay.mode], ['Headhunter', 'edit'], 'it was pressed twice there');
+});
+
+test('there is nothing to wait for if the panel has been gone for a while', async () => {
+  const world = setUp({ closesFor: 40 });
+  await world.press(HERE, 0);
+  assert.equal(world.pictures, 1, 'none was ever shown');
+  await pass(5);
+  world.overlay.hide();
+  await pass(40);
+  await world.press(THERE, 0);
+  assert.deepEqual([world.pictures, world.spoiled], [2, 0]);
+});
+
+test('no picture is taken of something else that opens before the panel is gone', async () => {
+  const world = setUp({ closesFor: 20 });
+  await world.press(HERE);
+  world.overlay.hide();
+  await world.press(THERE);
+  world.overlay.mode = 'table';
+  await pass(40);
+  assert.equal(world.pictures, 1);
+  world.overlay.mode = 'hidden';
+  await world.press(THERE, 60);
+  assert.deepEqual([world.pictures, world.shown.length], [2, 2], 'the next press works as usual');
+});
+
 test('currency has no offers to open, so its panel just stays', async () => {
   const world = setUp({ under: 'Divine Orb' });
   await world.press(HERE);
@@ -215,7 +293,7 @@ for (const [what, goOn, comeBack] of [
     await world.press(HERE, 2);
     await world.press(HERE, 2);
     goOn(world);
-    await sleep(40);
+    await pass(40);
     assert.deepEqual([world.shown.length, world.opened.length], [0, 0]);
     comeBack(world);
     await world.press(HERE, 50);
@@ -237,20 +315,21 @@ test('closing the panel stops the search', async () => {
   const world = setUp({ under: 'Slow' });
   await world.press(HERE);
   await world.overlay.hide();
-  await sleep(40);
+  await pass(40);
   assert.equal(world.shown.length, 1);
 });
 
 test('says what went wrong, and looks again on the next press', async () => {
-  for (const [under, words] of [
-    [null, /No item found here/],
-    ['Gibberish', /“Gibberish” isn’t an item this app knows/],
-    ['a crash', /Something went wrong/],
+  for (const [under, words, logged] of [
+    [null, /No item found here/, /^no item found with the cursor at 500,300 in 2000x1000$/],
+    ['Gibberish', /“Gibberish” isn’t an item this app knows/, /^not a known item: Gibberish, read at 100,50 with the cursor at 500,300/],
+    ['a crash', /Something went wrong/, /./],
   ]) {
     const world = setUp({ under });
     await world.press(HERE);
     assert.match(world.shown[0].problem, words);
     assert.equal(world.log.length, 1);
+    assert.match(world.log[0], logged);
     world.under = 'Mageblood';
     await world.press(HERE, 60);
     assert.deepEqual([world.shown.at(-1).item.name, world.opened.length], ['Mageblood', 0]);

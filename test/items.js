@@ -41,6 +41,38 @@ export const rareRing = [
   row('magic', '+15(15-16)% to all elemental resistances'),
 ];
 
+// The last modifier was crafted. It is as pale as the rune on the boots below, but stands elsewhere.
+export const craftedRing = [
+  title('rare', 'corruption grasp'),
+  name('rare', 'sapphire ring'),
+  section('neutral', 'ring'),
+  row('neutral', 'requires: level 60'),
+  section('magic', '+30% to cold resistance'),
+  section('magic', 'adds 1 to 31 lightning damage to attacks'),
+  row('magic', '+149 to accuracy rating'),
+  row('magic', '+170 to maximum mana'),
+  row('magic', '+34% to lightning resistance'),
+  row('magic', 'gain 50 life per enemy killed'),
+  row('pale', '+32% to cold resistance'),
+];
+
+// An offer for the one above, as in mock-trade.js. It has more kinds of things, but lacks the resistances.
+export const goldRing = {
+  type: 'Gold Ring',
+  name: 'Cataclysm Grip',
+  itemLevel: 80,
+  implicits: ['14% increased Rarity of Items found'],
+  mods: [
+    'Adds 1 to 47 Lightning damage to Attacks',
+    '+167 to Accuracy Rating',
+    '+156 to maximum Mana',
+    '10% increased Rarity of Items found',
+    '+36% to Lightning Resistance',
+    '12% increased Mana Regeneration Rate',
+    '5% increased Light Radius',
+  ],
+};
+
 export const rareBoots = [
   title('rare', 'havoc march'),
   name('rare', 'expert steeltoe boots'),

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { estimate, formatAge } from '../src/trade/estimate.js';
+import { demandAt, estimate, formatAge } from '../src/trade/estimate.js';
 import { PriceCheck } from '../src/trade/price-check.js';
 import { TradeSite } from '../src/trade/site.js';
 import * as items from './items.js';
@@ -130,7 +130,7 @@ test('an address never gets longer than Windows can open', async (t) => {
 });
 
 test('estimates the value of a rare item from the cheapest that are as good, step by step', async (t) => {
-  const market = [like(0.8, 10), like(0.85, 20), like(1, 50), like(0.95, 60), like(1.1, 80), ...repeat(7, (i) => like(1, 100 + i)), like(1, 90, { minutes: 5000 })];
+  const market = [like(0.7, 10), like(0.75, 20), like(1, 50), like(0.85, 60), like(1.1, 80), ...repeat(7, (i) => like(1, 100 + i)), like(1, 90, { minutes: 5000 })];
   const { run, searches } = await setUp(t, { offers: () => market });
   const steps = await run(RING);
   assert.deepEqual(steps.map((step) => ['kind', 'value', 'offers'].filter((name) => name in step).length), [1, 2, 3]);
@@ -143,8 +143,8 @@ test('estimates the value of a rare item from the cheapest that are as good, ste
   // The newest offers come from a search of their own.
   assert.deepEqual(searches(), [{ '#% to Fire Resistance': 72, '# to maximum Life': 96 }, { '#% to Fire Resistance': 72, '# to maximum Life': 96, isToday: true }]);
   assert.equal(last.sample, 'today');
-  assert.deepEqual(last.offers.map(({ amount, match }) => [amount, Math.round(match * 100)]), [[10, 80], [20, 85], [50, 100], [60, 95], [80, 110], [100, 100]]);
-  assert.ok(last.offers.every((offer, i) => i === 0 || offer.listedAt <= last.offers[i - 1].listedAt), 'the newest first');
+  assert.deepEqual(last.offers.map(({ amount, match }) => [amount, Math.round(match * 100)]), [[50, 100], [60, 85], [80, 110], [100, 100], [101, 100], [102, 100]], 'without the two that say nothing about it');
+  assert.deepEqual(last.found.map(({ amount, isAsGood }) => [amount, isAsGood]).slice(0, 4), [[10, false], [20, false], [50, true], [60, true]], 'the full list has them');
 });
 
 test('the browser gets to see the same offers', async (t) => {
@@ -217,8 +217,79 @@ test('never searches more than three times for a value', async (t) => {
 
 test('if none is as good, the item is worth more than the closest ones', async (t) => {
   const { run } = await setUp(t, { offers: () => [like(0.5, 5), like(0.6, 12), like(0.7, 30), like(0.65, 20), like(0.55, 90)] });
-  const { value } = (await run(RING)).at(-1);
+  const { value, offers } = (await run(RING)).at(-1);
   assert.deepEqual(value, { price: 12, low: 12, high: 30, count: 3, isLeast: true, seen: 5, trust: 'low' });
+  assert.equal(offers.length, 5, 'better than no offers at all');
+});
+
+test('says whether there is demand at that value', async (t) => {
+  const DAY = 24 * 60;
+  const last = async (market, item = RING) => (await (await setUp(t, { offers: () => market })).run(item)).at(-1);
+  const others = repeat(9, (i) => like(1, 80 + i, { minutes: 30 * DAY }));
+
+  const isFresh = await last([like(1, 50, { minutes: 60 }), like(0.9, 60, { minutes: 300 }), like(1.1, 70, { minutes: 700 }), ...others]);
+  assert.deepEqual([isFresh.demand.level, isFresh.value.price, isFresh.total, isFresh.fresh], ['high', 60, 12, 3]);
+  const minutesAgo = (time) => Math.round((Date.now() - time) / 60_000);
+  assert.deepEqual([minutesAgo(isFresh.demand.newest), minutesAgo(isFresh.demand.oldest)], [60, 700]);
+
+  const isStale = await last([like(1, 50, { minutes: 3 * DAY }), like(0.95, 60, { minutes: 5 * DAY }), like(1.1, 70, { minutes: 10 }), ...others]);
+  assert.equal(isStale.demand.level, 'low');
+  const { amount, name, match } = isStale.demand.proof;
+  assert.deepEqual([amount, name, Math.round(match * 100)], [60, 'ex', 95], 'the one that waits the longest');
+
+  // A worse one that nobody wants says little about the item. It is only one of the three cheapest.
+  const isMixed = await last([like(0.82, 50, { minutes: 9 * DAY }), like(1, 60, { minutes: 300 }), like(1, 70, { minutes: 2 * DAY }), ...others]);
+  assert.equal(isMixed.demand.level, 'medium');
+
+  assert.equal((await last([like(1, 50), like(1, 60)])).demand.level, null, 'two are too few');
+  assert.equal((await last([like(1, 50, { minutes: 2 * DAY }), like(1, 60)])).demand.level, 'low', 'unless one of them was there for the taking');
+  const none = await last([like(0.5, 10), like(0.4, 20), like(0.6, 30)]);
+  assert.deepEqual([none.value.isLeast, none.demand.level], [true, null], 'worse ones don’t tell');
+  assert.equal((await last([])).demand, null);
+});
+
+test('says so for anything that is on sale', async (t) => {
+  const DAY = 24 * 60;
+  const demand = async (item, offers) => (await (await setUp(t, { offers: () => offers })).run(item)).at(-1).demand;
+  const old = { amount: 5, currency: 'exalted', minutes: 4 * DAY };
+  assert.equal((await demand(items.gem, [old, ...repeat(3, (i) => ({ amount: 6 + i, currency: 'exalted', minutes: 5 }))])).level, 'low', 'one gem is like the other');
+
+  // Its rolls are at 20% and 60%.
+  const unique = (mana, rarity, amount, minutes) => ({ amount, currency: 'exalted', minutes, mods: [`+${mana} to maximum Mana`, `${rarity}% increased Rarity of Items found`] });
+  const fresh = [unique(70, 15, 60, 30), unique(75, 16, 70, 90), unique(80, 17, 80, 200)];
+  assert.equal((await demand(items.uniqueHelmet, [unique(52, 11, 50, 9 * DAY), ...fresh])).level, 'high', 'worse rolls don’t count');
+  assert.equal((await demand(items.uniqueHelmet, [unique(66, 14, 50, 9 * DAY), ...fresh])).level, 'low');
+});
+
+test('and for what the player searches for', async (t) => {
+  const DAY = 24 * 60;
+  const { edited } = await setUp(t, { offers: () => [like(0.3, 50, { minutes: 3 * DAY }), like(0.3, 60), like(1, 70), ...repeat(9, (i) => like(1, 80 + i))] });
+  const demand = async (change) => (await edited(RING, change)).steps.at(-1).demand;
+  const { level, proof } = await demand(() => {});
+  assert.deepEqual([level, proof.amount], ['low', 50], 'whatever it has, it is what the player asked for');
+  assert.equal(await demand((edits) => (edits.listed = 'week')), null, 'the old ones are missing there');
+});
+
+test('what several modifiers add up to is compared as well', async (t) => {
+  const { run } = await setUp(t, { offers: () => [{ ...items.goldRing, amount: 1, currency: 'exalted', minutes: 9 }] });
+  const last = (await run(items.craftedRing)).at(-1);
+  const [offer] = last.found;
+  assert.deepEqual([Math.round(offer.match * 100), offer.isAsGood], [76, false]);
+  assert.deepEqual(offer.totals, [{ text: '+36% total Elemental Resistance', mine: [96], difference: -60 }], 'mana comes from one modifier on both');
+  const beside = (words) => Object.values(offer.mods.find(({ text }) => text.includes(words))).slice(1);
+  assert.deepEqual(beside('maximum Mana'), [[170], -14]);
+  assert.deepEqual(beside('Lightning damage'), [[1, 31], 8]);
+  assert.deepEqual(beside('Rarity'), [null]);
+  assert.deepEqual(offer.missing, ['+30% to Cold Resistance', 'Gain 50 Life per enemy killed', '+32% to Cold Resistance']);
+  assert.equal(last.value.isLeast, true, 'it can’t set the price of the better one');
+});
+
+test('a modifier that is on an offer twice counts once', async (t) => {
+  const twice = { amount: 9, currency: 'exalted', minutes: 9, implicits: ['+28% to Cold Resistance'], mods: ['+40% to Cold Resistance', '+34% to Lightning Resistance'] };
+  const { run } = await setUp(t, { offers: () => [twice] });
+  const [offer] = (await run(items.craftedRing)).at(-1).found;
+  assert.deepEqual(offer.mods.filter(({ text }) => /Cold/.test(text)).map(({ mine, difference }) => [mine, difference]), [[[62], 6], [[62], 6]], '68 against 62');
+  assert.deepEqual(offer.totals.map(({ text, difference }) => [text, difference]), [['+102% total Elemental Resistance', 6]]);
 });
 
 test('a rune on an offer doesn’t make it as good', async (t) => {
@@ -235,7 +306,7 @@ test('compares a unique by where its rolls are between worst and best', async (t
   assert.deepEqual(searches()[0], { '# to maximum Mana': 54, '#% increased Rarity of Items found': 15 });
   assert.deepEqual([last.kind, last.basis], ['rolls', { by: 'close', count: 2 }]);
   assert.deepEqual(last.value, { price: 30, low: 20, high: 200, count: 3, isLeast: false, seen: 10, trust: 'high' });
-  assert.deepEqual(last.offers.map(({ amount, match }) => [amount, Math.round(match * 100)]), [[1, 0], [3, 25], [20, 40], [30, 50], [200, 100], [300, 60]]);
+  assert.deepEqual(last.offers.map(({ amount, match }) => [amount, Math.round(match * 100)]), [[20, 40], [30, 50], [200, 100], [300, 60], [301, 60], [302, 60]]);
 });
 
 test('if a unique has rolls the app doesn’t know, the value is less certain', async (t) => {
@@ -267,7 +338,7 @@ test('falls back to older offers if nobody listed one today', async (t) => {
   const { run } = await setUp(t, { offers: () => repeat(9, (i) => ({ amount: i + 1, currency: 'exalted', minutes: 3000 - i })) });
   const last = (await run(items.gem)).at(-1);
   assert.equal(last.sample, 'cheapest');
-  assert.deepEqual(last.offers.map(({ amount }) => amount), [6, 5, 4, 3, 2, 1]);
+  assert.deepEqual(last.offers.map(({ amount }) => amount), [1, 2, 3, 4, 5, 6], 'the cheapest ones');
 });
 
 test('one search is enough when there are only a few offers', async (t) => {
@@ -362,6 +433,10 @@ test('the value is the middle of the three cheapest offers', () => {
   // Of only a few, most are still there because they cost too much.
   assert.deepEqual(estimate([offer(10), offer(4), offer(12), offer(11)], 4, rate), { price: 4, low: 4, high: 11, count: 3 });
   assert.equal(estimate([offer(5, 'unknown')], 1, rate), null);
+  const old = { listedAt: 0, isClose: true };
+  assert.equal(demandAt(10, [{ ...offer(9), ...old }], rate).level, 'low');
+  assert.equal(demandAt(10, [{ ...offer(11), ...old }], rate).level, null, 'waiting, but for more than it is worth');
+  assert.equal(demandAt(10, [{ ...offer(5, 'unknown'), ...old }], rate).level, null, 'nobody knows how much that is');
   assert.equal(estimate([], 0, rate), null);
 });
 
@@ -415,7 +490,7 @@ test('searches for what the player ticked and typed', async (t) => {
   assert.deepEqual([last.isEdited, last.isSearching, last.total, last.found.length], [true, false, 23, 20]);
   const [offer] = last.found;
   assert.deepEqual([offer.inBase, offer.seller, offer.type, offer.level], [600, 'Seller', 'Mock', 82]);
-  assert.deepEqual(offer.mods.find(({ text }) => /Cold/.test(text)), { text: '30% to Cold Resistance', mine: 42, difference: -12 });
+  assert.deepEqual(offer.mods.find(({ text }) => /Cold/.test(text)), { text: '30% to Cold Resistance', mine: [42], difference: -12 });
   assert.ok(offer.missing.includes('+36 to maximum Life'));
 });
 
@@ -458,6 +533,21 @@ test('does without totals if the site finds them too complex', async (t) => {
   assert.deepEqual(asked().map(({ id, value }) => [textOf.get(id), value.min]), [['+# total maximum Life', 120], ['# to maximum Life', 80]]);
   await edited(lines, change);
   assert.equal(asked().length, 2, 'it is remembered, and so is the answer');
+});
+
+test('then it adds up itself what the offers have in total', async (t) => {
+  // Each has the 80 life that the site was asked for, but only every fourth the 120 in total.
+  const life = (i) => ({ amount: 1 + i, currency: 'exalted', minutes: 60, mods: ['+90 to maximum Life', ...(i % 4 === 3 ? ['+20 to Strength'] : [])], runes: ['+40 to maximum Life'] });
+  const { edited, mock } = await setUp(t, { offers: () => repeat(40, life) });
+  mock.refuses = (id) => id.startsWith('pseudo.');
+  const lines = ring('+90% to fire resistance', '+100 to maximum life', '+25 to strength');
+  const only = (range) => (edits, filters) => edits.lines.forEach((line, i) => Object.assign(line, /total maximum Life/.test(filters[i].words) ? { isOn: true, ...range } : { isOn: false }));
+  const last = async (range) => (await edited(lines, only(range))).steps.at(-1);
+  const enough = await last({});
+  assert.deepEqual([enough.isLoose, enough.total, enough.looked, enough.found.map(({ amount }) => amount)], [true, 40, 30, [4, 8, 12, 16, 20, 24, 28]], 'it stops when there are plenty');
+  assert.deepEqual((await last({ min: null, max: 100 })).found.map(({ amount }) => amount), [1, 2, 3, 5, 6, 7, 9, 10]);
+  const none = await last({ min: 140 });
+  assert.deepEqual([none.total, none.looked, none.found], [40, 40, []]);
 });
 
 test('says why the player’s own search failed', async (t) => {

@@ -733,6 +733,22 @@ footer {
   font-weight: 600;
 }
 
+#check .demand .high {
+  color: var(--up);
+}
+
+#check .demand .medium {
+  color: var(--text);
+}
+
+#check .demand .low {
+  color: var(--down);
+}
+
+#check .demand .note {
+  margin: 0.1rem 0 0;
+}
+
 #check :is(ol, ul) {
   padding: 0;
   list-style: none;
