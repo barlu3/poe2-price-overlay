@@ -4,7 +4,7 @@
 import { inkOf, nameColour } from './colour.js';
 import { STANDARD_HEIGHT, standardise } from './picture.js';
 import { cutStrip } from './strip.js';
-import { aroundGem, belowTitle, findNames, findTooltips, isNear } from './tooltip.js';
+import { aroundGem, belowTitle, findNames, findTooltips, isBeside, isNear } from './tooltip.js';
 
 // How far from the cursor a tooltip can reach, in the pixels of a 1080 pixel high window.
 const REACH = 1000;
@@ -44,14 +44,20 @@ export function readTooltip(frame, cursor, readLetters, known) {
   const kindOf = (line) => kinds(read(line).text);
   const itemIn = remember((tooltip) => known.itemIn(readLines(headOf(tooltip))));
 
-  const tooltips = findTooltips(picture, at);
+  const tooltips = findTooltips(picture, at).filter((one) => !isGem(one));
   const found = choose();
   return found ? { box: boxOf(found), lines: readLines(found.lines) } : null;
 
   function choose() {
     const near = tooltips.filter((one) => isNear(one, at));
-    const hovered = near.find(isDescription);
-    if (hovered) return hovered;
+    const described = near.find(isDescription);
+    const unknown = near.find(isUnknown);
+    if (described) {
+      // The nearer one may be the title of a window. But if both are side by side, it is the hovered item,
+      // and the game shows the equipped one for comparison.
+      const isEquipped = unknown && near.indexOf(unknown) < near.indexOf(described) && isBeside(unknown, described);
+      return isEquipped ? unknown : described;
+    }
     const names = near.filter(itemIn);
     for (const line of findNames(picture, at, tooltips.filter(isDescription))) {
       if (amount > MOST_READ) break;
@@ -60,7 +66,7 @@ export function readTooltip(frame, cursor, readLetters, known) {
       if (tooltip) names.push(tooltip);
     }
     // If the app doesn't know the hovered item, other names on the screen would only be wrong.
-    return near.find(isUnknown) ?? names[0] ?? tooltips.find(itemIn);
+    return unknown ?? names[0] ?? tooltips.find(itemIn);
   }
 
   /**
@@ -75,6 +81,11 @@ export function readTooltip(frame, cursor, readLetters, known) {
   /** Something in a frame that is where the hovered item's tooltip has to be, but no name in any list. */
   function isUnknown(tooltip) {
     return kindBelow(tooltip) === null && Math.max(tooltip.top - at.y, at.y - tooltip.bottom) < TALLEST_ITEM;
+  }
+
+  /** Gems have no frame. What looks like one around the name of a gem is only a part of its description. */
+  function isGem(tooltip) {
+    return kindBelow(tooltip) !== 'class' && kindOf(tooltip.lines[0]) === 'gem';
   }
 
   /** What the first line below the name is, or undefined if there is none. */
@@ -95,10 +106,13 @@ export function readTooltip(frame, cursor, readLetters, known) {
     if (kind === 'gem') {
       const tooltip = aroundGem(picture, line);
       if (!tooltip || !isNear(tooltip, at)) return null;
-      // In a list, or right above the tooltip of another gem, the text below belongs to the next name.
-      const next = line.neighbours.find((one) => one.baseline > line.baseline && kindOf(one));
-      const isOwn = !next || tooltip.lines[1]?.bottom < next.top;
-      return (isOwn && isDescription(tooltip)) || (line.isHeading && !line.neighbours.some(kindOf)) ? tooltip : null;
+      // In a list, or right above the tooltip of another gem, the text below belongs to the next name. It can
+      // even be a part of that name, from its second word on.
+      const first = tooltip.lines[1];
+      const isWhole = (one) => Math.abs(one.baseline - first?.baseline) < 3 && one.left < first.left - 3;
+      const next = [...line.neighbours.filter((one) => one.baseline > line.baseline), ...line.under.filter(isWhole)].find(kindOf);
+      if (next && !(first?.bottom < next.top)) return null;
+      return isDescription(tooltip) || (line.isHeading && !line.neighbours.some(kindOf)) ? tooltip : null;
     }
     // The name of a magic item is in no list, but "Boots" right below it says that it is one.
     const name = kind === 'class' && line.above && !kindOf(line.above) ? line.above : line;

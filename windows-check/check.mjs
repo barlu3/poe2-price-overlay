@@ -229,7 +229,8 @@ const searches = () => trade.requests.filter((r) => r.path.includes('/api/trade2
 async function beside(name) {
   const now = await ui(), overlay = (await windows()).find((w) => w.title === TITLE); if (!overlay) return { ok: false, problem: 'no window' };
   const [x, y, w, h] = now.box[2].map((v) => v * now.ratio), [tx, ty, tw] = TOOLTIP[name].map((v) => v * K), left = overlay.area[0] + x, top = overlay.area[1] + y, gap = Math.max(left - (tx + tw), tx - (left + w));
-  const ok = gap > -8 * K && gap < 70 * K && Math.abs(top - ty) < 20 * K && left >= 0 && top >= 0 && left + w <= W && top + h <= H;
+  const fits = Math.abs(top - ty) < 20 * K || (top < ty && Math.abs(top + h - (H - 8 * now.ratio)) < 4); // a panel that would reach below the window moves up
+  const ok = gap > -8 * K && gap < 70 * K && fits && left >= 0 && top >= 0 && left + w <= W && top + h <= H;
   return { ok, gap: Math.round(gap), panel: [left, top, w, h].map(Math.round), tooltip: [tx, ty, tw].map(Math.round) };
 }
 const SEEN = ["Atziri's Disdain", 'from', 'How well it rolled: 53%', '+58 to maximum Mana', '20%', 'No estimate for these rolls', 'Cheapest offer each day', 'again to change the search', 'poe2scout'], LIVE = ["Atziri's Disdain", '≈', 'Good estimate', 'How well it rolled: 53%', 'With any rolls from', 'Demand: ', 'since yesterday', 'Cheapest comparable since yesterday', 'rolled', 'ago', 'Instant buyouts'];

@@ -57,18 +57,7 @@ export function drawTooltip(window, x, y, lines, { isFramed = true, width = Math
 
   // The body lets the scenery shine through, the frame doesn't.
   for (let row = isFramed ? y + tall : y; row < y + height; row++) for (let at = x; at < x + width; at++) dim(window, at, row, 0.18);
-  const colour = FRAMES[title[0].colour];
-  for (let row = 0; isFramed && row < tall; row++) {
-    const fromEnd = tall - row;
-    const light = TOP[row] ?? (fromEnd <= BOTTOM.length ? BOTTOM[BOTTOM.length - fromEnd] : 18);
-    for (let at = 0; at < width; at++) {
-      // A diamond at both ends, where the real ones have ornaments
-      const fromSide = Math.min(at, width - 1 - at);
-      const ring = Math.abs(fromSide - 18) + Math.abs(row - tall / 2) * 0.7;
-      const strength = fromSide < 38 ? 120 + 100 * Math.sin(ring / 2.5) : light;
-      paint(window, x + at, y + row, colour.map((part) => (part * strength) / 255));
-    }
-  }
+  if (isFramed) drawFrame(window, x, y, width, tall, FRAMES[title[0].colour]);
   for (const line of places) {
     if (line.startsSection && !line.inFrame && line !== places[title.length]) separate(window, middle, line.baseline - 24);
     write(window, middle, line.baseline, line);
@@ -76,12 +65,31 @@ export function drawTooltip(window, x, y, lines, { isFramed = true, width = Math
   return { x, y, width, height };
 }
 
-/** A gem has no frame, but an icon, and its text starts at the left. */
-export function drawGemTooltip(window, x, y, [title, ...lines]) {
+/** Lines at the top and bottom with darkness in between, and a diamond at both ends, where the real ones have ornaments. */
+function drawFrame(window, x, y, width, tall, colour, ends = 38) {
+  for (let row = 0; row < tall; row++) {
+    const fromEnd = tall - row;
+    const light = TOP[row] ?? (fromEnd <= BOTTOM.length ? BOTTOM[BOTTOM.length - fromEnd] : 18);
+    for (let at = 0; at < width; at++) {
+      const fromSide = Math.min(at, width - 1 - at);
+      const ring = Math.abs(fromSide - 18) + Math.abs(row - tall / 2) * 0.7;
+      const strength = fromSide < ends ? 120 + 100 * Math.sin(ring / 2.5) : light;
+      paint(window, x + at, y + row, colour.map((part) => (part * strength) / 255));
+    }
+  }
+}
+
+/**
+ * A gem has no frame, but an icon, and its text starts at the left.
+ * @param looksFramed  whether what is behind its name happens to look like a frame
+ */
+export function drawGemTooltip(window, x, y, [title, ...lines], { looksFramed = false } = {}) {
   const height = 200;
   for (let row = y; row < y + height; row++) for (let at = x; at < x + 520; at++) dim(window, at, row, 0.18);
   for (let row = 8; row < 55; row++) for (let at = 8; at < 55; at++) paint(window, x + at, y + row, [40, 60, 90 + ((row * at) % 160)]);
-  write(window, x + 64 + widthOf(title.text) / 2, y + 28, { ...title, colour: 'gem' }, 1.086);
+  const middle = x + 64 + widthOf(title.text) / 2;
+  if (looksFramed) drawFrame(window, x + 10, y + 3, 2 * (middle - x - 10), 36, FRAMES.neutral, 0);
+  write(window, middle, y + 28, { ...title, colour: 'gem' }, 1.086);
   let baseline = y + 58;
   for (const line of lines) {
     baseline += line.startsSection ? 28 : 24;

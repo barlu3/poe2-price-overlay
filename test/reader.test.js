@@ -19,6 +19,16 @@ const find = (window, cursor, read = readLetters) => readTooltip(window, cursor,
 const withoutConfidence = ({ lines }) => lines.map(({ confidence, ...line }) => line);
 const texts = ({ lines }) => lines.map(({ text }) => text);
 
+/** Nothing but some strokes in the dark, each given as [left, right, top, bottom]. */
+function sketch(strokes, colourAt = () => [200, 200, 200]) {
+  const p = { width: 600, height: 80, scale: 1, v: new Uint8Array(600 * 80), colourAt };
+  for (const [left, right, top, bottom] of strokes) for (let y = top; y <= bottom; y++) p.v.fill(200, y * p.width + left, y * p.width + right + 1);
+  return p;
+}
+const linesIn = (p, cursor) => findNames(p, cursor, []).map(({ left, right }) => [left, right]);
+/** Upright strokes, 3 pixels wide, that start at the given places. */
+const letters = (places, top = 20, bottom = 33) => places.map((x) => [x, x + 2, top, bottom]);
+
 /** The game shows a tooltip above the cursor, or below it if there is no room. */
 const below = ({ x, y, width, height }, scale = 1) => ({ x: (x + width / 2) * scale, y: (y + height + 30) * scale });
 const above = ({ x, y, width }) => ({ x: x + width / 2, y: y - 30 });
@@ -50,7 +60,8 @@ test('reads a gem, whose tooltip has no frame', () => {
   const window = drawWindow(900);
   const drawn = drawGemTooltip(window, 100, 300, gem);
   const read = find(window, below(drawn));
-  assert.deepEqual(texts(read).filter((text) => /^(herald|level|quality)/.test(text)), ['herald of thunder', 'level: 12', 'quality: +20%']);
+  // The tags in the second line aren't in capitals. The reader doesn't know small letters, and nothing depends on them.
+  assert.deepEqual(texts(read).toSpliced(1, 1), texts({ lines: gem }).toSpliced(1, 1));
   assert.equal(read.lines[0].inFrame, true);
   // Pale is the nearest name in the list for a tinted or white teal, both mean “gem” here.
   assert.ok(['gem', 'pale'].includes(read.lines[0].colour), read.lines[0].colour);
@@ -97,13 +108,22 @@ for (const isFramed of [true, false]) {
 }
 
 test('takes the hovered gem, not the name of another one right above its tooltip', () => {
+  // At the first place, this gem's icon and level could just as well belong to the other name. At the second
+  // one, a part of its own name could, from the "of" on.
+  for (const [x, content] of [[146, gem], [280, [gem[0], gem[2]]]]) {
+    const window = drawWindow(900);
+    drawText(window, x, 264, ['herald of thunder'], 'gem');
+    const drawn = drawGemTooltip(window, 100, 300, content);
+    const { box, lines } = find(window, { x: 300, y: 240 });
+    assert.ok(Math.abs(box.y - drawn.y) < 20, `box at ${box.y}`);
+    assert.ok(texts({ lines }).includes('level: 12'));
+  }
+});
+
+test('reads all of a gem although something behind its name looks like a frame', () => {
   const window = drawWindow(900);
-  // Nearly in line with that gem's name, so its icon and level could just as well belong to this one
-  drawText(window, 146, 264, ['herald of thunder'], 'gem');
-  const drawn = drawGemTooltip(window, 100, 300, gem);
-  const { box, lines } = find(window, { x: 300, y: 240 });
-  assert.ok(Math.abs(box.y - drawn.y) < 20, `box at ${box.y}`);
-  assert.ok(texts({ lines }).includes('level: 12'));
+  const drawn = drawGemTooltip(window, 100, 300, gem, { looksFramed: true });
+  assert.ok(texts(find(window, below(drawn))).includes('level: 12'));
 });
 
 test('takes the hovered gem, not the item next to it', () => {
@@ -122,25 +142,28 @@ test('reads a tooltip to its end with the cursor beside it', () => {
 });
 
 test('the foot of an L belongs to the letter, and the space after it isn’t wider for that', () => {
-  const p = { width: 400, height: 60, scale: 1, v: new Uint8Array(400 * 60) };
-  const draw = (left, right, top, bottom) => {
-    for (let y = top; y <= bottom; y++) p.v.fill(200, y * p.width + left, y * p.width + right + 1);
-  };
-  for (const x of [100, 108, 116, 124, 146, 154, 162, 170]) draw(x, x + 2, 20, 33);
-  draw(124, 135, 31, 33);
-  assert.deepEqual(findNames(p, { x: 130, y: 50 }, []).map(({ left, right }) => [left, right]), [[100, 172]]);
+  const name = sketch([...letters([100, 108, 116, 124, 146, 154, 162, 170]), [124, 135, 31, 33]]);
+  assert.deepEqual(linesIn(name, { x: 130, y: 50 }), [[100, 172]]);
 });
 
 test('what may be the end of a name is tried with it first, what may be an icon without it', () => {
-  const p = { width: 600, height: 80, scale: 1, v: new Uint8Array(600 * 80) };
-  const draw = (places, top, bottom) => {
-    for (const x of places) for (let y = top; y <= bottom; y++) p.v.fill(200, y * p.width + x, y * p.width + x + 3);
-  };
-  draw([60, 68, 76, 84], 10, 60);
-  draw([100, 108, 116, 124, 140, 148, 156], 20, 33);
-  draw([162], 20, 41); // like the y in "Window of Opportunity II"
-  draw([177, 184], 20, 33);
-  assert.deepEqual(findNames(p, { x: 130, y: 70 }, []).map(({ left, right }) => [left, right]), [[100, 186], [60, 186], [100, 164]]);
+  const icon = letters([60, 68, 76, 84], 10, 60);
+  const tail = letters([162], 20, 41); // like the y in "Window of Opportunity II"
+  const name = sketch([...icon, ...letters([100, 108, 116, 124, 140, 148, 156]), ...tail, ...letters([177, 184])]);
+  assert.deepEqual(linesIn(name, { x: 130, y: 70 }), [[100, 186], [60, 186], [100, 164]]);
+});
+
+test('an icon that doesn’t go on below the letters is told by its colour', () => {
+  const strokes = [...letters([60, 68, 76, 84], 16, 33), ...letters([98, 106, 114, 122, 130])];
+  const name = sketch(strokes, (x) => (x < 90 ? [200, 150, 90] : [120, 200, 196]));
+  // Also if the middle of both together is nearer to the cursor than that of the name alone
+  for (const x of [60, 130]) assert.deepEqual(linesIn(name, { x, y: 70 }), [[98, 132], [60, 132], [60, 86]], `cursor at ${x}`);
+});
+
+test('the bars of T and H are one, so there is no gap between the letters', () => {
+  const icon = letters([60, 65, 70, 75, 80, 85, 90], 10, 60);
+  const th = [[101, 121, 17, 18], [107, 109, 17, 33], ...letters([118, 128]), [118, 130, 26, 27]];
+  assert.deepEqual(linesIn(sketch([...icon, ...th, ...letters([136, 144, 152])]), { x: 130, y: 70 })[0], [107, 154]);
 });
 
 test('text right below a description doesn’t cut off its name', () => {
@@ -170,6 +193,14 @@ test('an item it doesn’t know isn’t taken for one that it does', () => {
   const drawn = drawTooltip(window, 60, 300, unknown, { width: 400 });
   drawGemTooltip(window, 60, 550, gem);
   assert.deepEqual(texts(find(window, below(drawn))), texts({ lines: unknown }));
+});
+
+test('an item it doesn’t know isn’t taken for the equipped one beside it', () => {
+  const window = drawWindow(1000);
+  const unknown = [{ ...rareRing[0], colour: 'neutral' }, uniqueHelmet[7]];
+  const drawn = drawTooltip(window, 40, 300, unknown);
+  drawTooltip(window, 46 + drawn.width, 300, uniqueHelmet.slice(0, 10));
+  for (const x of [drawn.x + drawn.width - 40, below(drawn).x]) assert.equal(texts(find(window, { x, y: below(drawn).y }))[0], 'cataclysm turn');
 });
 
 test('a unique it doesn’t know isn’t taken for another one with the same base, even without a frame', () => {
@@ -254,14 +285,15 @@ test('hovers nothing with the cursor outside the window', () => {
 
 test('gives up on a screen that is full of other text', () => {
   const window = drawWindow(1900);
-  for (const x of [20, 480, 940, 1400]) drawText(window, x, 20, Array(38).fill('adds 10(6-10) to 15(12-17) physical damage to attacks'));
+  // Three columns, far enough apart to be separate lines. All of it would be some 50,000 pixels long.
+  for (const x of [150, 680, 1210]) drawText(window, x, 20, Array(38).fill('adds 10(6-10) to 15(12-17) physical damage to attacks'));
   let amount = 0;
   const read = ({ width }) => {
     amount += width;
     return { text: 'something else', confidence: 1 };
   };
   assert.equal(find(window, { x: 950, y: 500 }, read), null);
-  assert.ok(amount < 15_000, `read ${amount} pixels of text`);
+  assert.ok(amount > 10_000 && amount < 15_000, `read ${amount} pixels of text`);
 });
 
 test('reads in a thread of its own, without pictures that are outdated when their turn comes', async (t) => {

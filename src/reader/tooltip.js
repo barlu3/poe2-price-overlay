@@ -14,6 +14,8 @@
 // line of text on the screen may be the name. Which one is can only be told by reading them, so this
 // file finds what is worth reading, and index.js picks the right one.
 
+import { inkOf } from './colour.js';
+
 // Rows from the first to the last line of the frame: a name alone, or a name with a base below it.
 const FRAME_HEIGHTS = [33, 34, 35, 36, 37, 54, 55, 56, 57, 58, 59];
 const MIN_WIDTH = 100;
@@ -41,6 +43,14 @@ const WORD_GAP = 5;
 const ROWS_BELOW = 8;
 const LIT = 55;
 const ICON = 0.25;
+// All letters of a name have the same colour, and the parts of an icon mostly have others. So what is on both
+// sides of the gap is compared, up to this many columns of it, by the shares of red, green and blue. Other text
+// can have two colours as well, so there mustn't be more on the left than an icon and the edge of the tooltip.
+const COLOURED = 20;
+const OTHER_COLOUR = 0.3;
+const WIDEST_ICON = 80;
+// The first letter of a word stands out above the others by this many rows.
+const TALLER = 3;
 // The largest distance between two lines of one tooltip, across a separator, and from its title to the
 // line below.
 const MAX_GAP = 60;
@@ -122,7 +132,8 @@ export function findTooltips(p, cursor) {
  *                  anything else
  * @returns lines as above, each with the one "above" it in its block, the "other" one of the two that may
  *          be in a frame together, or null for both, the "neighbours" above and below that may be in the
- *          same list, and "isHeading" if there is a text below as in the tooltip of a gem
+ *          same list, those "under" it that begin further left, and "isHeading" if there is a text below as
+ *          in the tooltip of a gem
  */
 export function findNames(p, cursor, tooltips) {
   const area = { left: Math.max(cursor.x - 800, 5), right: Math.min(cursor.x + 800, p.width - 5), top: 0, bottom: p.height };
@@ -136,11 +147,12 @@ export function findNames(p, cursor, tooltips) {
       const rows = Math.abs(one.baseline - line.baseline);
       return rows > LEAST_ROWS && rows <= LIST_GAP && isAligned(line, one, GEM_EDGE);
     });
+    const under = lines.filter((one) => one.baseline > line.bottom && one.baseline <= line.baseline + LIST_GAP && one.left < line.left && one.right > line.left - GEM_ICON);
     const above = neighbours.findLast((one) => one.baseline < line.baseline && line.baseline - one.baseline <= BLOCK_GAP && isAligned(line, one)) ?? null;
     const block = above?.block ?? { ...line };
     const isUnder = ({ top, left, right }) => top > line.bottom && top < line.bottom + GEM_TEXT && left > line.left - NAME_LEFT && right < line.left + GEM_WIDTH;
     const isHeading = lines.some((one) => isUnder(one) && one.right - one.left >= GEM_TEXT_WIDTH);
-    Object.assign(line, { neighbours, isHeading, above, block, place: above ? above.place + 1 : 0, other: null });
+    Object.assign(line, { neighbours, under, isHeading, above, block, place: above ? above.place + 1 : 0, other: null });
     block.left = Math.min(block.left, line.left);
     block.right = Math.max(block.right, line.right);
     block.bottom = line.bottom;
@@ -169,6 +181,9 @@ export function findNames(p, cursor, tooltips) {
 
 /** Whether a tooltip is where the game shows that of the item under the cursor. */
 export const isNear = (tooltip, cursor) => aside(tooltip, cursor) < NEAR;
+
+/** Whether two tooltips stand next to each other, as the game shows the equipped item for comparison. */
+export const isBeside = (a, b) => a.top < b.bottom && b.top < a.bottom && Math.min(a.right, b.right) - Math.max(a.left, b.left) <= 2 * USUAL_ENDS;
 
 /** How far the cursor is to the left or right of a tooltip. */
 const aside = ({ left, right }, { x }) => Math.max(left - x, x - right, 0);
@@ -242,7 +257,7 @@ export function aroundGem(p, name) {
   const limit = { left: area.left, right: Math.min(left + 500, p.width - 5) };
   let foreign = 0;
   const pick = ([first], { top, bottom }) => {
-    if (bottom - top > MOST_ROWS) return null; // the icon of something else
+    if (top === area.top || bottom - top > MOST_ROWS) return null; // the lower part of the icon, or something else's
     if (first.left < left - 3) foreign++;
     return first.left >= left - 3 && first.left < left + GEM_EDGE ? first : null;
   };
@@ -428,7 +443,7 @@ function findText(p, { left, right, top, bottom }) {
     let start = place;
     for (let away = 1; !isLetter(start) && away < COLUMN; away++) start = isLetter(place - away) ? place - away : place + away;
     if (parts.some((part) => start >= part.left && start <= part.right && Math.abs(band.bottom - part.bottom) < LEAST_ROWS)) return;
-    const isEdge = edges(p, findBaseline(p, { ...band, left: place - COLUMN, right: place + COLUMN - 1 }));
+    const { isEdge, isOtherColour } = edges(p, { ...band, baseline: findBaseline(p, { ...band, left: place - COLUMN, right: place + COLUMN - 1 }) }, isLetter);
     const follow = (step, from, isOver) => {
       let last = from;
       for (let x = from; x > left && x < right && Math.abs(x - last) <= WIDE_GAP; x += step) {
@@ -438,10 +453,13 @@ function findText(p, { left, right, top, bottom }) {
       }
       return last;
     };
-    const part = { ...band, left: follow(-1, start, isEdge), right: follow(1, start, isEdge) };
-    const whole = { left: follow(-1, part.left, () => false), right: follow(1, part.right, () => false) };
+    const whole = { left: follow(-1, start, () => false), right: follow(1, start, () => false) };
+    const isEnd = (before, after) => isEdge(before, after) || (before - whole.left < WIDEST_ICON && isOtherColour(before, after));
+    const part = { ...band, left: follow(-1, start, isEnd), right: follow(1, start, isEnd) };
     parts.push(part);
-    const origin = {};
+    // The rows of an icon can make a line look like another one. But what ends at the same place is the same.
+    const isSame = (line) => Math.abs(line.bottom - band.bottom) < LEAST_ROWS && [part, whole].some(({ right: end }) => Math.abs(line.right - end) <= ALIGNED);
+    const origin = lines.find(isSame)?.origin ?? {};
     for (const version of [part, { ...part, right: whole.right }, { ...part, ...whole }]) {
       const isThere = lines.some((line) => line.left === version.left && line.right === version.right && Math.abs(band.bottom - line.bottom) < LEAST_ROWS);
       if (!isThere) lines.push({ ...version, baseline: findBaseline(p, version), size: ANY_SIZE, origin });
@@ -449,8 +467,16 @@ function findText(p, { left, right, top, bottom }) {
   }
 }
 
-/** Tells whether the text may end at a gap, as there is an icon to the left of it, or the edge of a label. */
-function edges({ width, v }, baseline) {
+/** Two ways to tell that text may end at a gap, as there is an icon to the left of it, or the edge of a label. */
+function edges(p, { top, bottom, baseline }, isLetter) {
+  const { v, width } = p;
+  // The bars of two letters can touch, as in "TH". Between their stems there is no gap then.
+  const isInk = letters(p, { top: top - TALLER, bottom }, 2 * LONGEST_BAR);
+  const isGap = (before, after) => {
+    let empty = 0;
+    for (let x = before + 1; x < after; x++) if (!isInk(x)) empty++;
+    return empty >= WORD_GAP;
+  };
   const isLit = (x, row) => v[(baseline + row) * width + Math.min(Math.max(x, 0), width - 1)] > LIT;
   const rows = Array.from({ length: ROWS_BELOW }, (_, n) => n + 1);
   const goesOn = (x) => rows.every((row) => isLit(x, row));
@@ -459,19 +485,29 @@ function edges({ width, v }, baseline) {
     for (let n = 0; n < COLUMN; n++) for (const row of rows) if (isLit(from + n * step, row)) lit++;
     return lit / (COLUMN * ROWS_BELOW);
   };
-  return (before, after) => goesOn(before) || goesOn(after) || lightBelow(before, -1) - lightBelow(after, 1) > ICON;
+  /** The colour of what is right beside a gap, up to the next one. */
+  const colourFrom = (from, step) => {
+    let last = from;
+    for (let x = from; x >= 0 && x < width && Math.abs(x - from) < COLOURED && Math.abs(x - last) <= WORD_GAP; x += step) if (isLetter(x)) last = x;
+    return inkOf(p, { left: Math.min(from, last), right: Math.max(from, last), top, bottom }).shares;
+  };
+  const isOther = (icon, text) => Math.hypot(...icon.map((share, i) => share - text[i])) > OTHER_COLOUR;
+  return {
+    isEdge: (before, after) => isGap(before, after) && (goesOn(before) || goesOn(after) || lightBelow(before, -1) - lightBelow(after, 1) > ICON),
+    isOtherColour: (before, after) => isGap(before, after) && isOther(colourFrom(before, -1), colourFrom(after, 1)),
+  };
 }
 
 /** Tells which columns of a line belong to a letter: those with a stroke, or a level bar as in an L or a T. */
-function letters(p, { top, bottom }) {
+function letters(p, { top, bottom }, longest = LONGEST_BAR) {
   const { v, width } = p;
   const isLight = isBright(p);
   const isBar = (i) => {
     const dark = v[i] * DARK;
     let [first, last] = [i, i];
-    while (last - first < LONGEST_BAR && v[first - 1] >= dark) first--;
-    while (last - first < LONGEST_BAR && v[last + 1] >= dark) last++;
-    return last - first < LONGEST_BAR;
+    while (last - first < longest && v[first - 1] >= dark) first--;
+    while (last - first < longest && v[last + 1] >= dark) last++;
+    return last - first < longest;
   };
   return (x) => {
     for (let y = top; y <= bottom; y++) if (isLight(y * width + x) && isBar(y * width + x)) return true;
