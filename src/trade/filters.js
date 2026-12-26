@@ -3,7 +3,7 @@
 //
 // Which ones are ticked at first is the app's own idea of what the price hangs on, see traits.js.
 
-import { isRolled, traitOf } from './traits.js';
+import { isRolled, traitOf, wordsOf } from './traits.js';
 
 /** Ways to say how close all of the numbers should be to the item's own at once. */
 const EXACT = 'exact';
@@ -37,12 +37,16 @@ export function filtersOf(item, traits) {
   ];
 }
 
-/** The same lines as the panel needs them. */
+/**
+ * The same lines as the panel needs them. Their "tiers" are those of all modifiers behind a line, the
+ * best first. They are explained in tiers.js, and also have the "words" of their modifier.
+ */
 export function describeFilters(filters) {
-  return filters.map(({ words, inWords, value, group, isWorse = false, place = null, limits, name }) => ({
+  return filters.map(({ words, inWords, value, group, isWorse = false, place = null, limits, name, parts = [] }) => ({
     words: words ?? inWords(value),
     group,
     place,
+    tiers: parts.flatMap((mod) => (mod.tiers ?? []).map((tier) => ({ ...tier, words: wordsOf(mod) }))).sort((a, b) => a.worst - b.worst),
     isWorse,
     limits: value === null ? null : { ...limits, [EXACT]: Math.round(value * 100) / 100 },
     // The site files "Adds 10 to 15" under 12.5, which nobody would guess.

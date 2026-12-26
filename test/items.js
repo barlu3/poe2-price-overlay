@@ -4,6 +4,7 @@
 import { readFileSync } from 'node:fs';
 
 export const names = JSON.parse(readFileSync(new URL('../assets/names.json', import.meta.url), 'utf8'));
+export const tiers = JSON.parse(readFileSync(new URL('../assets/tiers.json', import.meta.url), 'utf8'));
 
 const line = (inFrame) => (colour, text, startsSection = false) => ({ text, colour, inFrame, startsSection, confidence: 1 });
 const title = (colour, text) => line(true)(colour, text, true);

@@ -3,8 +3,9 @@
 Hover an item in Path of Exile 2 and press a key to see what it is worth:
 
 - **Ctrl+D** reads the item off the screen, with its modifiers and how high they rolled, and shows
-  what it is worth right beside its description. Press it again to see the offers for it on the
-  [official trade site](https://www.pathofexile.com/trade2), with the search already filled in.
+  their [tiers](#tiers) and what it is worth right beside its description. Press it again to see the
+  offers for it on the [official trade site](https://www.pathofexile.com/trade2), with the search
+  already filled in.
 - **Ctrl+G** shows what currency costs on the Currency Exchange, with a searchable table of
   everything sold there.
 
@@ -85,16 +86,50 @@ If **Ctrl+D** doesn't find the item:
 | Currency and everything else on the Currency Exchange | Its price there |
 | Unique | What the cheapest one costs, how well this one rolled, and what the cheapest cost on each day of the last week |
 | Unidentified unique | Every unique it can be, with its price |
-| Rare and magic items | Which of its modifiers the price depends on |
+| Rare and magic items | The tier of each modifier, and which of them the price depends on |
 | Gems, plain bases, waystones | No price, because no list has one. Press **Ctrl+D** twice more for the offers |
 
 **The price of a unique is that of the single cheapest one, whatever its rolls.** Read it as "at
 least": one with high rolls can be worth many times as much. poe2scout looks about once a day, counts
 only offers that can be bought at once, and leaves out corrupted items unless they are jewels.
 
+### Tiers
+
+Every modifier that was rolled has its tier in front of it. **T1** is the best that this kind of item
+can have, and bright yellow. From there the colours fade over orange and brown to grey for T8 and
+worse. Pressing **Ctrl+D** again gives you the panel that takes clicks. Point at a tier there to see
+what it can roll, and what T1 would.
+
+| Tag | Meaning |
+| --- | --- |
+| **T2** | The second best of the modifier's tiers on this kind of item |
+| **T2** **T5** | Two modifiers do the same, and the description only shows their sum |
+| **T2–3** | One of the two, as the value fits both |
+| **T4?** in a dashed frame | Probably this one, but other modifiers could add up to the same |
+| **T1** in a grey frame | The only tier there is, so it says nothing about how good the roll is |
+
+The app works this out from the value and the kind of item. Two examples:
+
+- +156 to maximum Mana on a ring is T2, because that is the tier with 150 to 164.
+- 199% increased Physical Damage on a quarterstaff is more than any modifier gives, so there have to
+  be two of them: T2 with 155 to 169%, and T5 with 35 to 44%, which comes with accuracy.
+
+With thousands of made-up items whose tiers are known, it was sure of 96 in 100 modifiers, and wrong
+about one in a thousand of those.
+
+- There is no tier for what can't be rolled any more, and for what only an essence or another special
+  craft gives. Uniques, waystones, tablets, relics and sanctified items have none either.
+- On items from before patch 1.0, which only Standard has, a tier can be missing or one off, because
+  the values were different.
+- The tiers of the offers come from the trade site.
+- While Alt is held, as with a hotkey like Alt+D, the game says what each modifier can roll, and the
+  app goes by that. But it then shows the values without what quality adds to them on jewellery, so
+  the price of those can come out a little low.
+
 ### Changing the search
 
-After the second **Ctrl+D** every modifier of the item has a line with a tick, a least and a most.
+After the second **Ctrl+D** every modifier of the item has a line with a tick, its tier, a least and a
+most.
 
 - **Ticked** modifiers are asked for. At first those are the ones the app thinks the price depends on,
   a little below your rolls. Example: with +158 mana, *Close* asks for at least 126 (80%), so rings
@@ -107,7 +142,8 @@ After the second **Ctrl+D** every modifier of the item has a line with a tick, a
   [live offers](#estimates-from-live-offers-off-by-default) switched on.
 
 The offers in the panel have their price, match, item level, age and seller. Point at one to see its
-whole item, with your own roll beside each modifier: green is better than yours, red is worse.
+whole item, with the tiers and your own roll beside each modifier: green is better than yours, red is
+worse.
 
 **Match** is how much of what counts on your item an offer has as well, and green means about as
 good. It says nothing about what only the offer has. A ring with 24% rarity and 36% resistances is no
@@ -304,12 +340,13 @@ src/main/      Electron main process
   overlay.js         the transparent window: hidden, card, panel or table
   settings.js
 src/reader/    from a picture of the game to the lines of an item's description
-src/trade/     from those lines to an item, what its price depends on, searches for similar ones on
-               the trade site, and its value
+src/trade/     from those lines to an item, its tiers, what its price depends on, searches for
+               similar ones on the trade site, and its value
 src/renderer/  the page inside the overlay's window
 src/shared/    logic used on both sides
-assets/        among others the letter reader (reader.bin) and all item names (names.json)
-dev/           how those two were made
+assets/        among others the letter reader (reader.bin), all item names (names.json), and what each
+               kind of item can roll (tiers.json)
+dev/           how those three were made
 ```
 
 The reader finds the frame around the item's name, splits what is below it into lines, and reads each
@@ -325,7 +362,8 @@ The first name of an item with a description below it is the one. Stash tabs, la
 don't count, whatever their colour.
 
 The app learns the names of new currency and uniques from poe2scout. New bases, gems and modifiers,
-which come with big patches, need a new `names.json`: see `dev/names/README.md`.
+which come with big patches, need a new `names.json` and `tiers.json`: see `dev/names/README.md` and
+`dev/tiers/README.md`.
 
 All requests are made by the main process. The two services don't allow them from other web pages,
 and this keeps the page itself without any network access except for item icons.
@@ -337,6 +375,8 @@ and this keeps the page itself without any network access except for item icons.
   copying items this app follows, whose lists of names it uses (MIT, see `assets/names-license.txt`),
   whose code shows how the trade site is asked, and whose price check window is the model for
   changing the search in the panel
+- [Path of Building](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2), whose tables say
+  what each kind of item can roll (MIT, see `assets/tiers-license.txt`)
 - [poe2-price-check](https://github.com/Manu-Zaser/poe2-price-check) by Manuel Zatschkowitsch, for
   the list of modifiers that carry the price (MIT, see `src/trade/traits-license.txt`), and for how a
   link shows only one seller's offers

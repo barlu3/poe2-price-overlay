@@ -147,15 +147,23 @@ const ROLLED = ['explicit', 'fractured', 'desecrated', 'crafted', 'sanctum'];
 /**
  * @returns { id, amount, currency, listedAt, account, seller, name, type, base, itemLevel, gemLevel,
  *            isCorrupted, properties: ["Evasion Rating: 637"],
- *            mods: [{ text: "+80 to maximum Life", source }], stats: ["explicit.stat_3299347043"] }
+ *            mods: [{ text: "+80 to maximum Life", source, tiers: [3] }], stats: ["explicit.stat_3299347043"] }
  *   account  "Name#1234", where the number only tells apart people with the same name ("seller")
  *   type     "Flaming Ruby Ring of the Lynx" for a magic item, where "base" is just "Ruby Ring"
- *   mods     with the sources of readItem()
+ *   mods     with the sources of readItem(), and the tier of each modifier that adds to the line
  *   stats    the ids of the rolled ones
  */
 function readOffer({ id, listing: { price, indexed, account }, item }) {
-  // Most mods are objects by now, and some are still just their text.
-  const mods = (source, ...lists) => lists.flatMap((list) => list ?? []).map((mod) => ({ text: withoutLinks(mod.description ?? mod), source }));
+  const { mods: sources, hashes } = item.extended ?? {};
+  // Most mods are objects by now, and some are still just their text. For those it says elsewhere
+  // where they come from.
+  const mods = (source, ...kinds) =>
+    kinds.flatMap((kind) =>
+      (item[`${kind}Mods`] ?? []).map((mod, i) => {
+        const from = mod.mods ?? (hashes?.[kind]?.[i]?.[1] ?? []).map((at) => sources?.[kind]?.[at]);
+        return { text: withoutLinks(mod.description ?? mod), source, tiers: from.map(tierOf).filter(Boolean) };
+      }),
+    );
   const properties = (item.properties ?? []).filter(({ values }) => values?.length).map(({ name, values }) => `${withoutLinks(name)}: ${values.map(([value]) => value).join(', ')}`);
   return {
     id,
@@ -173,12 +181,15 @@ function readOffer({ id, listing: { price, indexed, account }, item }) {
     properties,
     stats: ROLLED.flatMap((kind) => item.extended?.hashes?.[kind] ?? []).map(([stat]) => stat),
     mods: [
-      ...mods('implicit', item.implicitMods),
-      ...mods('explicit', item.explicitMods, item.fracturedMods, item.desecratedMods, item.craftedMods),
-      ...mods('added', item.runeMods, item.enchantMods),
+      ...mods('implicit', 'implicit'),
+      ...mods('explicit', 'explicit', 'fractured', 'desecrated', 'crafted'),
+      ...mods('added', 'rune', 'enchant'),
     ],
   };
 }
+
+/** The third best prefix is "P3" there. What only an essence can give is "P0", as it has no tiers. */
+const tierOf = (mod) => Number(String(mod?.tier).match(/^[PS](\d+)$/)?.[1] ?? 0);
 
 /** "[Critical|Critical Hit] Chance" -> "Critical Hit Chance". The brackets mark words the site explains. */
 const withoutLinks = (text) => text.replace(/\[(?:[^\]|]*\|)?([^\]]*)\]/g, '$1');

@@ -6,7 +6,7 @@ import { displayHotkey } from '../shared/hotkey.js';
 import { formatPrice, historyIn, pickUnit, quote } from '../shared/pricing.js';
 import { average, formatAge } from '../trade/estimate.js';
 import { h, icon } from './dom.js';
-import { markets, priceTag, trend } from './parts.js';
+import { markets, priceTag, tierTags, trend } from './parts.js';
 
 const MARGIN = 8; // to the edges of the game's window
 
@@ -172,21 +172,25 @@ function rolls({ traits, value }, one, dataset, reference) {
   ];
 }
 
-/** What the price of a rare or magic item depends on. The player should be able to judge the comparison. */
-function modifiers({ item, traits, basis, total }) {
-  if (!traits.some(({ weight }) => weight > 0)) return item.unread.length ? [] : [note('As far as this app knows, nobody pays more for any of its modifiers.')];
-  const count = total ? basis.count : traits.filter(({ weight }) => weight >= 1).length || 1;
-  const list = (part) => h('ul', {}, ...part.map(({ words }) => h('li', {}, words)));
-  const [main, minor] = [traits.slice(0, count), traits.slice(count)];
+/**
+ * What a rare or magic item rolled, with the tiers, and what of it the price depends on. The player
+ * should be able to judge the comparison.
+ */
+function modifiers({ item, mods, traits, basis, total }) {
+  const hasValue = traits.some(({ weight }) => weight > 0);
+  const count = hasValue ? (total ? basis.count : traits.filter(({ weight }) => weight >= 1).length || 1) : 0;
+  const isMinor = ({ trait }) => trait < 0 || trait >= count;
+  const hasTiers = mods.some(({ tiers }) => tiers.length > 0); // relics, for example, have none
   return [
-    h(
-      'section',
-      { class: 'modifiers' },
-      h('h2', {}, total ? 'Compared by' : 'What the price depends on'),
-      list(main),
-      minor.length > 0 && h('h2', { class: 'other' }, 'Matters less'),
-      minor.length > 0 && list(minor),
-    ),
+    mods.length > 0 &&
+      h(
+        'section',
+        { class: 'modifiers' },
+        h('h2', {}, 'Modifiers'),
+        h('ul', {}, ...mods.map((mod) => h('li', { class: isMinor(mod) && 'minor' }, hasTiers && tierTags(mod.tiers), h('span', {}, mod.words)))),
+      ),
+    hasValue && h('p', { class: 'note grounds' }, `${total ? 'Compared by' : 'The price depends on'}: ${traits.slice(0, count).map(({ words }) => words).join(', ')}`),
+    !hasValue && !item.unread.length && note('As far as this app knows, nobody pays more for any of its modifiers.'),
   ];
 }
 

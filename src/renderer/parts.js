@@ -37,6 +37,36 @@ export function markets(item, unit, refs) {
   ]);
 }
 
+/**
+ * The tiers of the modifiers behind a line, coloured by how good they are: "T2", "T2–3" if it can be
+ * either, and "T4?" for a guess.
+ * @param tiers  as in tiers.js. If they have the "words" of their modifier, they explain themselves
+ */
+export function tierTags(tiers) {
+  return h(
+    'span',
+    { class: 'tiers' },
+    ...tiers.map((tier) => {
+      const { words, best, worst, of, isSure } = tier;
+      // The only tier there is says nothing about how good a roll is.
+      const rank = of === 1 ? 'only' : Math.min(worst, 8);
+      return h('span', { class: `tier${isSure ? '' : ' guess'}`, 'data-rank': rank, 'data-tip': words && explain(tier) }, `T${best}${worst > best ? `–${worst}` : ''}${isSure ? '' : '?'}`);
+    }),
+  );
+}
+
+/** "+31% to Lightning Resistance: tier 3 of 8, a suffix. It gives 31–35, and tier 1 gives 41–45." */
+function explain({ words, best, worst, of, isSure, isPart, affix, range, top }) {
+  const which = of === 1 ? 'the only tier' : `tier ${best}${worst > best ? ` or ${worst}` : ''} of ${of}`;
+  const format = (value) => value.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  const inWords = (ranges) => ranges.map(([low, high]) => (low === high ? format(low) : [low, high].map(format).join(low < 0 ? ' to ' : '–'))).join(' to ');
+  return [
+    `${words}: ${isPart ? 'a part of it is ' : ''}${isSure ? '' : 'probably '}${which}, a ${affix}.`,
+    range.length > 0 && `It gives ${inWords(range)}${best > 1 ? `, and tier 1 gives ${inWords(top)}` : ''}.`,
+    !isSure && 'Other modifiers could add up to the same.',
+  ].filter(Boolean).join(' ');
+}
+
 /** "2:00 PM", with the date unless it is today. */
 export function timeOf(timestamp) {
   const time = new Date(timestamp);

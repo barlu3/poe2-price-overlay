@@ -20,7 +20,8 @@ import { Lexicon, namesIn } from './lexicon.js';
 import { pageFor } from './page.js';
 import { buildEdited, buildForOffer, buildSearch } from './search.js';
 import { TooComplexError, TradeError } from './site.js';
-import { compare, isRolled, leastOf, rangesOf, rollsOf, traitOf, traitsOf } from './traits.js';
+import { Tiers } from './tiers.js';
+import { compare, isRolled, leastOf, rangesOf, rollsOf, traitOf, traitsOf, wordsOf } from './traits.js';
 
 // How many offers the panel shows.
 const SHOWN = 6;
@@ -43,6 +44,7 @@ const EASY = 3;
 
 export class PriceCheck {
   #lexicon;
+  #tiers;
   #currencies;
   #site;
   #base;
@@ -53,11 +55,13 @@ export class PriceCheck {
 
   /**
    * @param names  the content of assets/names.json
+   * @param tiers  the content of assets/tiers.json
    * @param site   a TradeSite
    * @param base   the trade site's address
    */
-  constructor({ names, site, base }) {
+  constructor({ names, tiers, site, base }) {
     this.#lexicon = new Lexicon(names);
+    this.#tiers = new Tiers(tiers);
     this.#currencies = names.currencies;
     this.#site = site;
     this.#base = base;
@@ -66,14 +70,17 @@ export class PriceCheck {
   /**
    * @param lines    of a tooltip, from readTooltip()
    * @param dataset  the prices from poe2scout, or null. It may know newer names than names.json
-   * @returns the item, or null if there is none with such a name
+   * @returns the item from readItem(), or null if there is none with such a name. The modifiers it
+   *          rolled have their "tiers", see tiers.js
    */
   identify(lines, dataset) {
     if (dataset && dataset !== this.#learnedFrom) {
       this.#lexicon.learn(namesIn(dataset));
       this.#learnedFrom = dataset;
     }
-    return readItem(lines, this.#lexicon);
+    const item = readItem(lines, this.#lexicon);
+    if (item) for (const [mod, tiers] of this.#tiers.of(item)) mod.tiers = tiers;
+    return item;
   }
 
   /**
@@ -86,6 +93,8 @@ export class PriceCheck {
    *   { traits }         what makes it differ from others, the most important first: [{ words,
    *                      weight, place }]. "weight" is explained in traits.js. "place" is for uniques:
    *                      0 for the worst roll to 1 for the best
+   *   { mods }           what the item rolled, in the order of the tooltip: [{ words, tiers, trait }].
+   *                      "trait" is the place of the first trait it belongs to, or -1
    *   { basis }          what the search asks for: { by, count }, the first so many of the traits,
    *                      and "near", "close" or "wide" to their values. "any" means whatever the rolls
    *   { seen }           poe2scout's prices for the unique, or for all that it can be
@@ -107,10 +116,10 @@ export class PriceCheck {
    *   { found }          all offers the app has seen, cheapest first, with more about each: { id,
    *                      page, inBase, seller, title, type, level, isCorrupted, properties, totals,
    *                      mods, missing }. "page" is the address of a search that finds only this
-   *                      offer, "mods" are [{ text, mine, difference }] with the numbers that the
-   *                      player's item has for the same, or null if it has none of that. "totals" are
-   *                      such sums of several modifiers as the price hangs on, and "missing" is what
-   *                      only the player's item has
+   *                      offer, "mods" are [{ text, tiers, mine, difference }] with the numbers that
+   *                      the player's item has for the same, or null if it has none of that. "totals"
+   *                      are such sums of several modifiers as the price hangs on, and "missing" is
+   *                      what only the player's item has
    *   { isShort }        something was left out because the site allows only so many searches
    *   { problem }        why the trade site gave no answer
    */
@@ -134,6 +143,7 @@ export class PriceCheck {
     let step = {
       kind,
       traits: traits.map(({ inWords, value, weight, place = null }) => ({ words: inWords(value), weight, place })),
+      mods: item.mods.filter(({ source }) => source === 'explicit').map((mod) => ({ words: wordsOf(mod), tiers: mod.tiers ?? [], trait: traits.findIndex(({ parts }) => parts?.includes(mod)) })),
       seen: known.filter(({ price }) => price),
       isSearching: offersInPanel,
       ...aim(ladder[offersInPanel ? first : blind]),
@@ -383,13 +393,15 @@ export class PriceCheck {
       const { id, seller, name, type, gemLevel, itemLevel, isCorrupted, properties, read } = offer;
       // The same modifier can come from the base and be rolled as well.
       const theirs = sumUp(read.mods);
-      const mods = offer.mods.map(({ text }) => {
+      const mods = offer.mods.map(({ text, tiers: numbers }) => {
         const known = this.#lexicon.findStat(text);
+        const of = known ? this.#tiers.count(known.text, { type: offer.base, category: item.category }) : 0;
+        const tiers = numbers.map((number) => ({ best: number, worst: number, of, isSure: true }));
         const mine = (known?.isExact && own.get(known.text)) || null;
-        if (!mine) return { text, mine };
+        if (!mine) return { text, tiers, mine };
         // Without a number, having it is all there is.
         const difference = mine.length ? average(theirs.get(known.text)) - average(mine) : 0;
-        return { text, mine, difference: traitOf({ ...known, source: 'explicit' }).isWorse ? -difference : difference };
+        return { text, tiers, mine, difference: traitOf({ ...known, source: 'explicit' }).isWorse ? -difference : difference };
       });
       // Single modifiers can be compared at a glance, but not what several add up to.
       const theirTotals = ownTotals.length > 0 && this.#totalsOf(read);

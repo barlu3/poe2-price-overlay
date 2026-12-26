@@ -7,13 +7,14 @@
 // Uniques are simpler. Every copy has the same modifiers, and only the rolls differ.
 //
 // A trait looks like this:
-//   { name, value, weight, isWorse, filter | ids, limits: { near, close, wide }, inWords(limit), strongest }
+//   { name, value, weight, isWorse, filter | ids, limits: { near, close, wide }, inWords(limit), parts, strongest }
 //   weight     from 1 on it carries the price, below that it is nice to have, and 0 means nobody
 //              would ask for it
 //   filter     one of the site's own filters for equipment, such as "pdps", or
 //   ids        what the site calls the modifier. Any of them will do, see idsOf()
 //   isWorse    for the few modifiers that are better when lower
 //   limits     the least that counts as this close to the item's own value
+//   parts      the item's modifiers that it is made of. Uniques don't need that
 //   strongest  only for totals: the item's modifier that adds the most to it, as { ids, value, limits }
 //   isSum      only for totals: whether more than one modifier adds to it
 
@@ -144,24 +145,29 @@ export function traitsOf(item, findTotal) {
   const isArmour = category.startsWith('armour');
   const traits = [];
 
-  const measured = (filter, words, weight) => {
+  const measured = (filter, words, weight, isPart) => {
     const value = values[filter];
     if (!(value >= 1)) return;
     const limits = limitsAt((share) => value * share, filter === 'crit');
-    traits.push({ name: filter, filter, value, weight, limits, inWords: (limit) => words.replace('#', Math.round(limit * 10) / 10) });
+    const parts = item.mods.filter(({ text }) => isPart(text));
+    traits.push({ name: filter, filter, value, weight, limits, parts, inWords: (limit) => words.replace('#', Math.round(limit * 10) / 10) });
   };
   if (isAttack) {
     // Damage of one type can be improved much further than a mix, so the two have their own prices.
     const [physical, elemental] = [values.pdps, values.edps];
-    if (physical > elemental * 2) measured('pdps', '# physical damage per second', DAMAGE);
-    else if (elemental > physical * 2) measured('edps', '# elemental damage per second', DAMAGE);
-    else measured('dps', '# damage per second', DAMAGE);
-    if (item.mods.some(({ text, source }) => source === 'explicit' && LOCAL_CRITICAL.test(text))) measured('crit', '#% critical hit chance', 1);
+    const isLocal = (text) => LOCAL_DAMAGE.test(text);
+    if (physical > elemental * 2) measured('pdps', '# physical damage per second', DAMAGE, (text) => isLocal(text) && !/elemental|fire|cold|lightning|chaos/i.test(text));
+    else if (elemental > physical * 2) measured('edps', '# elemental damage per second', DAMAGE, (text) => isLocal(text) && !/physical|chaos/i.test(text));
+    else measured('dps', '# damage per second', DAMAGE, isLocal);
+    if (item.mods.some(({ text, source }) => source === 'explicit' && LOCAL_CRITICAL.test(text))) measured('crit', '#% critical hit chance', 1, (text) => LOCAL_CRITICAL.test(text));
   }
   if (isArmour) {
-    for (const [filter, words] of Object.entries({ ar: '# armour', ev: '# evasion', es: '# energy shield', ward: '# runic ward' })) measured(filter, words, improvement(item, filter));
+    for (const [filter, words] of Object.entries({ ar: '# armour', ev: '# evasion', es: '# energy shield', ward: '# runic ward' })) {
+      measured(filter, words, improvement(item, filter), (text) => defencesIn(text).includes(filter));
+    }
   }
-  if (properties.spirit) measured('spirit', '# spirit', item.mods.some(({ text }) => text === '#% increased Spirit') ? 1 : MINOR);
+  const isSpirit = (text) => text === '#% increased Spirit';
+  if (properties.spirit) measured('spirit', '# spirit', item.mods.some(({ text }) => isSpirit(text)) ? 1 : MINOR, isSpirit);
 
   const rest = item.mods.filter(
     ({ text, source }) =>
@@ -169,7 +175,7 @@ export function traitsOf(item, findTotal) {
       !WORTHLESS.some((pattern) => pattern.test(text)) &&
       !(isAttack && (LOCAL_DAMAGE.test(text) || LOCAL_CRITICAL.test(text))) &&
       !(isArmour && defencesIn(text).length) &&
-      !(properties.spirit && text === '#% increased Spirit'),
+      !(properties.spirit && isSpirit(text)),
   );
   const add = (weights) => rest.reduce((sum, { text, values: [value] }) => sum + (text in weights ? value * weights[text] : 0), 0);
   const done = new Set();
@@ -182,7 +188,7 @@ export function traitsOf(item, findTotal) {
     const limits = (text, all) => (step ? { near: all, close: all, wide: all - step } : limitsOf(text, all));
     const adds = ({ text, values: [value] }) => value * of[text];
     const strongest = rest.filter(({ text }) => text in of).reduce((best, mod) => (adds(mod) > adds(best) ? mod : best));
-    const isSum = rest.filter(({ text }) => text in of || text in also).length > 1;
+    const parts = rest.filter(({ text }) => text in of || text in also);
     traits.push({
       name: total,
       ids: [id],
@@ -190,8 +196,9 @@ export function traitsOf(item, findTotal) {
       weight: own / from,
       limits: limits(total, value),
       inWords: (limit) => inWords(total, [limit]),
+      parts,
       strongest: { ids: idsOf(strongest), value: strongest.values[0], limits: limits(strongest.text, strongest.values[0]) },
-      isSum,
+      isSum: parts.length > 1,
     });
   }
   for (const mod of rest) if (!done.has(mod.text)) traits.push(traitOf(mod));
@@ -214,8 +221,12 @@ export function traitOf(mod) {
     weight: isDrawback(value, isWorse(text)) ? 0 : weight,
     limits: value === null ? {} : limitsOf(text, value),
     inWords: (limit) => inWords(text, values.map((one) => (value ? (one * limit) / value : one))),
+    parts: [mod],
   };
 }
+
+/** A modifier as the game writes it, such as "+16 to Strength". */
+export const wordsOf = ({ text, values }) => inWords(text, values);
 
 /**
  * The modifiers of a unique whose rolls differ from copy to copy, each with its place between the

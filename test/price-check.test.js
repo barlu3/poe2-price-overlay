@@ -30,7 +30,7 @@ const DATASET = {
 async function setUp(t, options) {
   const mock = await startMockTrade(options);
   t.after(() => mock.close());
-  const check = new PriceCheck({ names: items.names, site: new TradeSite({ fetch, base: mock.url }), base: mock.url });
+  const check = new PriceCheck({ names: items.names, tiers: items.tiers, site: new TradeSite({ fetch, base: mock.url }), base: mock.url });
   const run = async (lines, { dataset = DATASET, offersInPanel = true, signal } = {}) => {
     const steps = [];
     await check.run(check.identify(lines, dataset), { league: LEAGUE, dataset, offersInPanel, signal, onStep: (step) => steps.push(step) });
@@ -270,16 +270,50 @@ test('and for what the player searches for', async (t) => {
   assert.equal(await demand((edits) => (edits.listed = 'week')), null, 'the old ones are missing there');
 });
 
+test('says which tiers an item has, and what of it counts for the price', async (t) => {
+  const { run } = await setUp(t);
+  const [{ mods, traits, search }] = await run(items.craftedRing, { offersInPanel: false });
+  const inShort = (tiers) => tiers.map(({ best, worst, of }) => (best === worst ? `T${best} of ${of}` : `T${best}–${worst}`)).join(', ');
+  assert.deepEqual(mods.map(({ words, tiers, trait }) => [words, inShort(tiers), traits[trait]?.words]), [
+    ['Adds 1 to 31 Lightning damage to Attacks', 'T5 of 9', 'Adds 1 to 31 Lightning damage to Attacks'],
+    ['+149 to Accuracy Rating', 'T4 of 8', undefined],
+    ['+170 to maximum Mana', 'T1 of 12', '+170 total maximum Mana'],
+    ['+34% to Lightning Resistance', 'T3 of 8', '+96% total Elemental Resistance'],
+    ['Gain 50 Life per enemy killed', 'T1 of 6', undefined],
+    ['+32% to Cold Resistance', 'T3 of 8', '+96% total Elemental Resistance'],
+  ]);
+  const total = search.filters.find(({ words }) => words === '+96% total Elemental Resistance');
+  assert.deepEqual(total.tiers.map(({ words, best }) => [words, best]), [['+34% to Lightning Resistance', 3], ['+32% to Cold Resistance', 3]], 'what comes with the ring has none');
+  assert.deepEqual(search.filters.find(({ words }) => /Accuracy/.test(words)).tiers.map(({ best, affix, range }) => [best, affix, range]), [[4, 'prefix', [[124, 167]]]]);
+  assert.deepEqual(search.filters.find(({ words }) => /Item level/.test(words))?.tiers ?? [], []);
+
+  // What a weapon does per second has the tiers of all modifiers in it, the best first.
+  const damageOf = async (lightning) => {
+    const bow = items.rareBow.map((line) => ({ ...line, text: line.text.replace('2-38', lightning).replace('2 to 38', lightning.replace('-', ' to ')) }));
+    const [step] = await run(bow, { offersInPanel: false });
+    const { words, tiers } = step.search.filters.find(({ words }) => /per second/.test(words));
+    return [words, ...tiers.map(({ words, best }) => [words, best])];
+  };
+  assert.deepEqual(await damageOf('2-38'), ['120 physical damage per second', ['112% increased Physical Damage', 4]], 'the lightning is too little to count');
+  assert.deepEqual(await damageOf('4-120'), ['197.5 damage per second', ['Adds 4 to 120 Lightning Damage', 3], ['112% increased Physical Damage', 4]]);
+  const [helmet] = await run(items.uniqueHelmet, { offersInPanel: false });
+  assert.deepEqual(helmet.mods.map(({ tiers }) => tiers), [[], [], [], []], 'uniques have none');
+});
+
 test('what several modifiers add up to is compared as well', async (t) => {
-  const { run } = await setUp(t, { offers: () => [{ ...items.goldRing, amount: 1, currency: 'exalted', minutes: 9 }] });
+  const tiers = [['P3'], ['P4'], ['P2'], ['S0'], ['S3']];
+  const { run } = await setUp(t, { offers: () => [{ ...items.goldRing, tiers, amount: 1, currency: 'exalted', minutes: 9 }] });
   const last = (await run(items.craftedRing)).at(-1);
   const [offer] = last.found;
   assert.deepEqual([Math.round(offer.match * 100), offer.isAsGood], [76, false]);
   assert.deepEqual(offer.totals, [{ text: '+36% total Elemental Resistance', mine: [96], difference: -60 }], 'mana comes from one modifier on both');
-  const beside = (words) => Object.values(offer.mods.find(({ text }) => text.includes(words))).slice(1);
-  assert.deepEqual(beside('maximum Mana'), [[170], -14]);
-  assert.deepEqual(beside('Lightning damage'), [[1, 31], 8]);
-  assert.deepEqual(beside('Rarity'), [null]);
+  const beside = (words) => {
+    const { tiers, mine, difference } = offer.mods.findLast(({ text }) => text.includes(words));
+    return [tiers.map(({ best, worst, of }) => [best, worst, of]), mine, difference];
+  };
+  assert.deepEqual(beside('maximum Mana'), [[[2, 2, 12]], [170], -14]);
+  assert.deepEqual(beside('Lightning damage'), [[[3, 3, 9]], [1, 31], 8]);
+  assert.deepEqual(beside('Rarity'), [[], null, undefined]);
   assert.deepEqual(offer.missing, ['+30% to Cold Resistance', 'Gain 50 Life per enemy killed', '+32% to Cold Resistance']);
   assert.equal(last.value.isLeast, true, 'it can’t set the price of the better one');
 });
@@ -490,7 +524,7 @@ test('searches for what the player ticked and typed', async (t) => {
   assert.deepEqual([last.isEdited, last.isSearching, last.total, last.found.length], [true, false, 23, 20]);
   const [offer] = last.found;
   assert.deepEqual([offer.inBase, offer.seller, offer.type, offer.level], [600, 'Seller', 'Mock', 82]);
-  assert.deepEqual(offer.mods.find(({ text }) => /Cold/.test(text)), { text: '30% to Cold Resistance', mine: [42], difference: -12 });
+  assert.deepEqual(offer.mods.find(({ text }) => /Cold/.test(text)), { text: '30% to Cold Resistance', tiers: [], mine: [42], difference: -12 });
   assert.ok(offer.missing.includes('+36 to maximum Life'));
 });
 

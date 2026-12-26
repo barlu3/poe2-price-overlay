@@ -35,6 +35,22 @@ test('tells what comes with a ring from what was rolled on it', () => {
   ]);
 });
 
+test('reads what is said about the rolls while Alt is held', () => {
+  const { mods: found, properties } = read(items.rareRing);
+  assert.deepEqual(properties, { itemLevel: 81, quality: 20, qualityOf: 'fire', requiredLevel: 55 });
+  assert.deepEqual(found.map(({ ranges }) => ranges), [[[20, 30]], [[6, 10], [12, 17]], [[150, 164]], [[1, 3], [40, 59]], [[21, 24]], [[31, 35]], [[15, 16]]]);
+  assert.ok(read(items.craftedRing).mods.every((mod) => !('ranges' in mod)));
+  assert.deepEqual(lexicon.findRanges('25(30-20)% reduced Attribute Requirements'), [[-30, -20]]);
+  assert.deepEqual(lexicon.findRanges('+l4(l3-l6) to Strength'), [[13, 16]], 'with misread digits');
+  assert.equal(lexicon.findRanges('Waystone (Tier 16)'), null);
+});
+
+test('knows the kinds of shields, and traps', () => {
+  const kinds = { 'tower shield': 'armour.towershield', targe: 'armour.targe', 'crest shield': 'armour.crestshield', buckler: 'armour.buckler', trap: 'weapon.trap' };
+  const rows = Object.keys(kinds).map((kind) => read(items.craftedRing.map((line) => ({ ...line, text: { 'sapphire ring': 'some new base', ring: kind }[line.text] ?? line.text }))));
+  assert.deepEqual(rows.map(({ category }) => category), Object.values(kinds));
+});
+
 test('reads a rare item whose base is not on the list, and its rune', () => {
   const item = read(items.rareBoots.map((line) => (line.text === 'expert steeltoe boots' ? { ...line, text: 'some new boots' } : line)));
   assert.equal(item.type, null);
@@ -163,7 +179,7 @@ test('knows a label with a misread letter in it', () => {
   const wrong = { 'boots: item level 83': 'bools: item level 83', 'quality: +20%': 'qualiyy: +20%', 'evasion rating: 254': 'evasionn ratinq: 254' };
   const boots = read(items.rareBoots.map((line) => ({ ...line, text: wrong[line.text] ?? line.text })));
   assert.equal(boots.category, 'armour.boots');
-  assert.deepEqual(boots.properties, { itemLevel: 83, quality: 20, evasion: 254 });
+  assert.deepEqual(boots.properties, { itemLevel: 83, quality: 20, evasion: 254, requiredLevel: 70 });
   const helmet = read(items.uniqueHelmet.map((line) => ({ ...line, text: line.text.replace('corrupted', 'corrupten') })));
   assert.equal(helmet.corrupted, true);
   // "Mana Cost" is another label, not a misread one.
