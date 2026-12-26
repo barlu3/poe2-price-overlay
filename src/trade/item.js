@@ -15,6 +15,9 @@ const CATEGORIES = {
   gloves: 'armour.gloves',
   helmet: 'armour.helmet',
   shield: 'armour.shield',
+  'tower shield': 'armour.towershield',
+  targe: 'armour.targe',
+  'crest shield': 'armour.crestshield',
   buckler: 'armour.buckler',
   focus: 'armour.focus',
   quiver: 'armour.quiver',
@@ -29,6 +32,7 @@ const CATEGORIES = {
   staff: 'weapon.staff',
   quarterstaff: 'weapon.warstaff',
   talisman: 'weapon.talisman',
+  trap: 'weapon.trap',
   'one hand axe': 'weapon.oneaxe',
   'one hand mace': 'weapon.onemace',
   'one hand sword': 'weapon.onesword',
@@ -86,8 +90,9 @@ const FLAGS = { corrupted: 'corrupted', 'twice corrupted': 'corrupted', mirrored
  *   { rarity, name, type, category, properties: { quality: 20, ... }, corrupted, unidentified, ...,
  *     mods: [{ text, stats, values, source }], unread: [text] }
  *   The source of a modifier is "implicit" (comes with the kind of item), "added" (a rune or
- *   enchantment) or "explicit" (all others, crafted ones as well). "unread" has the modifiers that
- *   the list doesn't know, apart from added ones
+ *   enchantment) or "explicit" (all others, crafted ones as well). It also has "ranges" if the
+ *   tooltip says what can be rolled. "unread" has the modifiers that the list doesn't know, apart
+ *   from added ones
  */
 export function readItem(lines, lexicon) {
   const title = lines.filter((line) => line.inFrame);
@@ -220,15 +225,21 @@ function lookUp(table, text) {
 /** "Quality: +20%", "Physical Damage: 24-51", or "Item Level 83" behind the kind of item. */
 function readProperty(item, line) {
   const text = tellApart(plain(line));
-  if (text.startsWith('requires')) return true;
+  if (text.startsWith('requires')) {
+    const [, required] = text.match(/level (\d+)/) ?? [];
+    if (required) item.properties.requiredLevel = Number(required);
+    return true;
+  }
   const level = text.match(/item level:? (\d+)/);
   if (level) {
     item.properties.itemLevel = Number(level[1]);
     return true;
   }
-  const [, label, value] = text.match(/^([a-z ]+?)(?: \([^)]*\))?: (.*)$/) ?? [];
+  const [, label, details, value] = text.match(/^([a-z ]+?)(?: \(([^)]*)\))?: (.*)$/) ?? [];
   const name = lookUp(PROPERTIES, label ?? '');
   if (!name) return false;
+  // "Quality (Life Modifiers): +20%" on jewellery only raises those.
+  if (name === 'quality' && details) item.properties.qualityOf = details.replace(/ modifiers$/, '');
   const numbers = (value.match(/\d+(?:[.,]\d+)*/g) ?? []).map((number) => Number(number.replace(/,(?=\d{3})/g, '')));
   if (numbers.length) item.properties[name] = numbers.length > 1 ? numbers : numbers[0];
   return true;
@@ -240,10 +251,14 @@ function readMod(lines, lexicon) {
   while (limit < lines.length && lines[limit].colour === lines[0].colour && !lines[limit].startsSection) limit++;
   let nearest = null;
   for (let used = limit; used > 0; used--) {
-    const mod = lexicon.findStat(lines.slice(0, used).map((line) => line.text).join(' '));
-    if (mod?.isExact) return { mod, used };
+    const text = lines.slice(0, used).map((line) => line.text).join(' ');
+    const mod = lexicon.findStat(text);
+    if (!mod) continue;
+    const ranges = text.includes('(') && lexicon.findRanges(text);
+    const found = { mod: ranges ? { ...mod, ranges } : mod, used };
+    if (mod.isExact) return found;
     // White text is mostly instructions. Those must not pass for a modifier that sounds similar.
-    if (lines[0].colour !== 'neutral') nearest ??= mod && { mod, used };
+    if (lines[0].colour !== 'neutral') nearest ??= found;
   }
   return nearest;
 }

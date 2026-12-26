@@ -11,6 +11,7 @@ import { formatPrice, pickUnit } from '../shared/pricing.js';
 import { formatAge } from '../trade/estimate.js';
 import { amountTag, comparison, daily, demandFor, headline, listOf, note, percent, place, title, when } from './check.js';
 import { h, svg } from './dom.js';
+import { tierTags } from './parts.js';
 
 const CLOSENESS = {
   wide: ['Loose', 'Allows much lower rolls: 60% of yours, or 30% of the range less on uniques'],
@@ -129,8 +130,8 @@ function renderForm(form, { search: { filters, canChooseBase }, item }) {
   );
 }
 
-/** One modifier: tick, text, and its two numbers. */
-function line({ filter: { words, limits, place: rolled, isAverage }, i }) {
+/** One modifier: tick, tiers, text, and its two numbers. */
+function line({ filter: { words, limits, place: rolled, tiers, isAverage }, i }) {
   const edit = edits.lines[i];
   const tick = h('input', {
     type: 'checkbox',
@@ -163,7 +164,7 @@ function line({ filter: { words, limits, place: rolled, isAverage }, i }) {
   const row = h(
     'div',
     { class: `line${edit.isOn ? '' : ' off'}` },
-    h('label', {}, tick, h('span', {}, words), rolled !== null && h('span', { class: 'when' }, percent(rolled))),
+    h('label', {}, tick, h('span', { class: 'words' }, words), tiers.length > 0 && tierTags(tiers), rolled !== null && h('span', { class: 'when' }, percent(rolled))),
     limits && number('min'),
     limits && number('max'),
   );
@@ -354,10 +355,10 @@ function showOffer(offer, row) {
 }
 
 /** Something an offer has, and what the player's item has of the same. */
-function besideMine({ text, mine, difference }, { rarity }) {
+function besideMine({ text, tiers = [], mine, difference }, { rarity }) {
   const [kind, words] =
     mine === null ? ['when', rarity === 'gem' ? '' : 'not on yours'] : difference === 0 ? ['when', 'same as yours'] : [difference > 0 ? 'better' : 'worse', `yours ${mine.map(formatNumber).join(' to ')}`];
-  return h('li', {}, h('span', {}, text), h('span', { class: kind }, words));
+  return h('li', {}, tierTags(tiers), h('span', { class: 'words' }, text), h('span', { class: kind }, words));
 }
 
 /**

@@ -41,6 +41,7 @@ const TRADE = process.env.POE2_OVERLAY_TRADE ?? 'https://www.pathofexile.com';
 const SITE = 'https://poe2scout.com';
 const TRAY_ICON = fileURLToPath(new URL('../../assets/tray.png', import.meta.url));
 const NAMES = new URL('../../assets/names.json', import.meta.url);
+const TIERS = new URL('../../assets/tiers.json', import.meta.url);
 
 // Copying normally takes a frame or two. After this long there is probably nothing under the
 // cursor, so open the table instead of making the player wait out the full timeout.
@@ -91,6 +92,7 @@ function start() {
     reader: new TooltipReader(),
     check: new PriceCheck({
       names: JSON.parse(readFileSync(NAMES, 'utf8')),
+      tiers: JSON.parse(readFileSync(TIERS, 'utf8')),
       site: new TradeSite({ fetch: net.fetch, base: TRADE, log }),
       base: TRADE,
     }),

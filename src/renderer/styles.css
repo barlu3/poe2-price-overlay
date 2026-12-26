@@ -830,12 +830,94 @@ footer {
   text-indent: -0.8rem;
 }
 
-#check h2.other {
-  margin-top: 0.4rem;
+#check .modifiers li {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  padding: 0.1rem 0 0;
+  text-indent: 0;
 }
 
-#check .other + ul {
+/* What counts for the price stands out, as the tiers don't say that. */
+#check .modifiers .minor {
   color: var(--muted);
+}
+
+#check .grounds {
+  font-size: 0.85em;
+}
+
+/* The better the tier of a modifier, the more it stands out. The number says it as well, for those
+   who can't tell the colours apart. */
+.tiers {
+  display: inline-flex;
+  flex: none;
+  gap: 0.2rem;
+  min-width: 2.1rem;
+}
+
+.tier {
+  --tag: #1c1816; /* tier 8 and worse */
+  --ink: #8f857f;
+  flex: 1;
+  min-width: 2.1rem;
+  padding: 0 0.25rem;
+  border: 1px solid var(--tag);
+  border-radius: 0.2rem;
+  background: var(--tag);
+  color: var(--ink);
+  font-size: 0.8em;
+  font-weight: 700;
+  line-height: 1.35;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.tier[data-rank='1'] {
+  --tag: #ffd84d;
+  --ink: #1c1400;
+}
+.tier[data-rank='2'] {
+  --tag: #f0a030;
+  --ink: #1c1000;
+}
+.tier[data-rank='3'] {
+  --tag: #cf7430;
+  --ink: #170a00;
+}
+.tier[data-rank='4'] {
+  --tag: #94502f;
+  --ink: #ffeadd;
+}
+.tier[data-rank='5'] {
+  --tag: #643a2c;
+  --ink: #f0d3c6;
+}
+.tier[data-rank='6'] {
+  --tag: #442d27;
+  --ink: #cdb1a7;
+}
+.tier[data-rank='7'] {
+  --tag: #2d2422;
+  --ink: #a59289;
+}
+
+/* Just a frame for guesses, and for the only tier of a modifier */
+.tier[data-rank='only'] {
+  --tag: #52525b;
+}
+
+.tier:is(.guess, [data-rank='only']) {
+  background: none;
+  color: var(--muted);
+}
+
+.tier.guess {
+  border-style: dashed;
+}
+
+.tier.guess:is([data-rank='1'], [data-rank='2'], [data-rank='3']) {
+  color: var(--tag);
 }
 
 #check .source {
@@ -930,8 +1012,14 @@ body[data-mode='edit'] #check {
   grid-column-end: span 1;
 }
 
-.line label span:nth-of-type(1) {
+.line .words {
   flex: 1;
+}
+
+/* A total can have many, in rows of two. */
+.line .tiers {
+  flex-wrap: wrap;
+  max-width: 5rem;
 }
 
 .line.off label {
@@ -1131,13 +1219,13 @@ body[data-mode='edit'] #check {
 
 #offer .mods li {
   display: flex;
-  justify-content: space-between;
-  gap: 1rem;
+  align-items: baseline;
+  gap: 0.5rem;
   padding: 0.08rem 0;
 }
 
-#offer .mods li span:last-child {
-  flex: none;
+#offer .mods .words {
+  flex: 1;
 }
 
 #tip {

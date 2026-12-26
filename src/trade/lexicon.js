@@ -14,6 +14,7 @@ const LETTERS_PER_ERROR = 3;
 
 // "58", "+58", "1.45", and "36(30-39)" as the game writes it while Alt is held
 const NUMBER = /([+-]?\d+(?:\.\d+)?)(?:\(-?[\d.]+(?:-|–)-?[\d.]+\))?/g;
+const WITH_RANGE = /[+-]?\d+(?:\.\d+)?\((-?[\d.]+)-(-?[\d.]+)\)/g;
 
 export const plain = (text) =>
   text
@@ -155,6 +156,14 @@ export class Lexicon {
     if (!best) return null;
     const { errors, ...stat } = best;
     return { ...stat, isExact: errors === 0 };
+  }
+
+  /** What can be rolled, if a line says so: [[30, 39]] for "+36(30-39) to maximum Life". Otherwise null. */
+  findRanges(line) {
+    const text = tellApart(plain(line));
+    const [low, high] = ['$1', '$2'].map((end) => this.findStat(text.replace(WITH_RANGE, end)));
+    if (!low || !high || String(low.values) === String(high.values)) return null;
+    return low.values.map((value, i) => [value, high.values[i]].sort((a, b) => a - b));
   }
 
   #lookUp(key, numbers) {
