@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readItem, readOffered } from '../src/trade/item.js';
 import { Lexicon } from '../src/trade/lexicon.js';
-import { compare, isRolled, leastOf, rangesOf, rollsOf, traitsOf } from '../src/trade/traits.js';
+import { compare, hasAll, isRolled, isWithin, rangesOf, rollsOf, traitOf, traitsOf } from '../src/trade/traits.js';
 import * as items from './items.js';
 
 const lexicon = new Lexicon(items.names);
@@ -115,8 +115,11 @@ test('says how much of what counts on the item an offer has', () => {
   const against = (...mods) => Math.round(compare(mine, readOffered(offer(mods), ring, lexicon), findTotal) * 100);
   assert.equal(against('+50% to Cold Resistance', '+60 to maximum Life'), 100, 'which of the three resistances doesn’t matter');
   assert.equal(against('+45% to Fire Resistance', '+54 to maximum Life'), 90);
-  assert.equal(against('+60 to maximum Life'), 47, 'without the heavier one, there is less than half of it');
-  assert.equal(against('+100% to Fire Resistance', '+60 to maximum Life'), 113, 'twice as much of one thing isn’t twice as good');
+  assert.equal(against('+50% to Fire Resistance', '+48 to maximum Life'), 80, 'and not 90, although nothing else is missing');
+  assert.equal(against('+100% to Fire Resistance', '+48 to maximum Life'), 80, 'more of one thing doesn’t make up for another');
+  assert.equal(against('+100% to Fire Resistance', '+72 to maximum Life'), 120, 'this one is better in everything');
+  assert.equal(against('+200% to Fire Resistance', '+300 to maximum Life'), 200);
+  assert.equal(against('+60 to maximum Life'), 0);
   assert.equal(against('+50% to Fire Resistance', '+60 to maximum Life', '20% increased Rarity of Items found'), 100, 'whoever needs the resistances has no use for rarity');
 });
 
@@ -128,12 +131,52 @@ test('nothing else makes up for the resistances that an offer lacks', () => {
   const { implicits, mods } = items.goldRing;
   const gold = readOffered({ properties: [], mods: [...implicits.map((text) => ({ text, source: 'implicit' })), ...mods.map((text) => ({ text, source: 'explicit' }))] }, ring, lexicon);
   const match = compare(mine, gold, findTotal);
-  assert.equal(Math.round(match * 100), 76);
-  assert.ok(match < leastOf(ring));
+  assert.equal(Math.round(match * 100), 38);
+  assert.equal(hasAll(mine, 'near', gold, findTotal), false);
 });
 
-test('of a jewel, less may be missing than of other items', () => {
-  assert.ok(leastOf({ category: 'jewel' }) > leastOf({ category: 'accessory.ring' }));
+test('an offer matches only if it has enough of everything', () => {
+  const ring = read(withMods(items.rareRing, '+50% to fire resistance', '+60 to maximum life', '30% increased movement speed'));
+  const mine = traitsOf(ring, findTotal);
+  const has = (by, ...mods) => hasAll(mine, by, readOffered(offer(mods), ring, lexicon), findTotal);
+  assert.equal(has('near', '+45% to Cold Resistance', '+54 to maximum Life', '30% increased Movement Speed'), true);
+  assert.equal(has('near', '+90% to Cold Resistance', '+53 to maximum Life', '35% increased Movement Speed'), false, 'more of one doesn’t make up for another');
+  assert.equal(has('close', '+90% to Cold Resistance', '+48 to maximum Life', '30% increased Movement Speed'), true);
+  assert.equal(has('close', '+90% to Cold Resistance', '+48 to maximum Life', '25% increased Movement Speed'), false);
+  assert.equal(has('wide', '+90% to Cold Resistance', '+48 to maximum Life'), false);
+  assert.equal(hasAll([], 'near', { ...ring, mods: [] }, findTotal), true);
+  assert.equal(compare([], ring, findTotal), null, 'there is nothing to compare');
+});
+
+test('if the item has a modifier twice, both together count', () => {
+  const ring = read([...withMods(items.rareRing, '+12 to strength', '+20 to strength'), ...withMods(items.rareRing, '+8 to dexterity').slice(-1)]);
+  const mine = traitsOf(ring, findTotal).filter(({ name }) => name === '# to Strength');
+  assert.equal(mine.length, 2);
+  const has = (...mods) => hasAll(mine, 'near', readOffered(offer(mods), ring, lexicon), findTotal);
+  assert.deepEqual([has('+20 to Strength'), has('+30 to Strength'), has('+20 to Strength', '+10 to Strength')], [false, true, true]);
+});
+
+test('also finds a single modifier that is part of a total', () => {
+  // The player can tick these as well.
+  const ring = read(withMods(items.rareRing, '+50% to fire resistance', '+20 to strength'));
+  const single = ring.mods.map(traitOf);
+  const read2 = (...mods) => readOffered(offer(mods), ring, lexicon);
+  assert.equal(compare(single, read2('+50% to Fire Resistance', '+20 to Strength'), findTotal), 1);
+  assert.equal(hasAll(single, 'near', read2('+50% to Cold Resistance', '+20 to Strength'), findTotal), false);
+});
+
+test('for what is better when lower, the limit is the most it may be', () => {
+  const [charges] = traits(withMods(items.rareRing, '10% increased charges per use'));
+  assert.equal(charges.isWorse, true);
+  assert.deepEqual([9, 9.1, 0, undefined].map((value) => isWithin({ isWorse: true, limits: { near: 9 } }, 'near', value)), [true, false, false, false]);
+  assert.deepEqual([9, 8.9].map((value) => isWithin({ limits: { near: 9 } }, 'near', value)), [true, false]);
+  assert.equal(isWithin({ limits: {} }, 'near', true), true, 'without a number, having it is enough');
+});
+
+test('without the site’s total, less of the modifier behind it will do if others can add to it', () => {
+  const [first, second] = traits(withMods(items.rareRing, '+50% to fire resistance', '+10% to cold resistance', '30% increased movement speed'));
+  assert.deepEqual([first.name, first.limits, first.strongest.limits], ['#% increased Movement Speed', { near: 30, close: 30, wide: 25 }, { near: 30, close: 30, wide: 25 }]);
+  assert.deepEqual([second.limits, second.strongest.limits], [{ near: 54, close: 48, wide: 36 }, { near: 40, close: 30, wide: 30 }]);
 });
 
 test('an item compares with itself as just as good', () => {

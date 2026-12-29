@@ -3,6 +3,7 @@
 //
 // Which ones are ticked at first is the app's own idea of what the price hangs on, see traits.js.
 
+import { corruptionOf } from './search.js';
 import { isRolled, traitOf, wordsOf } from './traits.js';
 
 /** Ways to say how close all of the numbers should be to the item's own at once. */
@@ -66,7 +67,7 @@ export function firstEdits(item, filters, { count, by }) {
       return { isOn: group === 'item' ? isOn : i < count, min: isWorse ? null : limit, max: isWorse ? limit : null };
     }),
     isExactBase: false,
-    corrupted: item.corrupted ? 'yes' : 'no',
+    corrupted: corruptionOf(item),
     listed: 'any',
   };
 }

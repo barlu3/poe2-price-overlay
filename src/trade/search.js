@@ -19,9 +19,9 @@ import { isRolled } from './traits.js';
  */
 export function buildSearch(item, { traits = [], by = 'close', isToday = false, isLight = false } = {}) {
   const parts = traits.map((trait) => {
-    const part = isLight && trait.strongest ? trait.strongest : trait;
-    const limit = part.limits[by] !== undefined && { [part.isWorse ? 'max' : 'min']: part.limits[by] };
-    return { ...part, limit };
+    const part = (isLight && trait.strongest) || trait;
+    const least = part.limits[by];
+    return { ...part, limit: least !== undefined && { [part.isWorse ? 'max' : 'min']: least } };
   });
   return assemble(item, parts, { listed: isToday ? 'day' : 'any' });
 }
@@ -102,12 +102,15 @@ function assemble(item, parts, { listed = 'any', seller, ...choices }) {
   }
   // "securable" are the offers that can be bought at once, without the seller being there.
   const query = { status: { option: 'securable' }, stats: either.filters.length ? [all, either] : [all], filters };
-  describe(item, query, set, choices);
+  describe(item, query, set, { ...choices, isSingle: Boolean(seller) });
   return query;
 }
 
+/** Whether to ask for corrupted offers: "yes", "no" or "any". Nobody knows how the site files sanctified items. */
+export const corruptionOf = ({ corrupted, sanctified }) => (sanctified ? 'any' : corrupted ? 'yes' : 'no');
+
 /** What kind of item it is, apart from its modifiers. */
-function describe(item, query, set, { isExactBase = false, corrupted = item.corrupted ? 'yes' : 'no', isEdited = false }) {
+function describe(item, query, set, { isExactBase = false, corrupted = corruptionOf(item), isEdited = false, isSingle }) {
   const { rarity, category, properties } = item;
   if (rarity === 'gem') {
     query.type = item.type;
@@ -119,6 +122,12 @@ function describe(item, query, set, { isExactBase = false, corrupted = item.corr
 
   if (corrupted !== 'any') set('misc', 'corrupted', { option: String(corrupted === 'yes') });
   if (item.unidentified) set('misc', 'identified', { option: 'false' });
+  // Copies and sanctified items can't be changed any more, which gives them prices of their own.
+  // Exiled Exchange 2 leaves them out in the same way.
+  if (category && rarity !== 'unique' && !isSingle) {
+    if (!item.mirrored) set('misc', 'mirrored', { option: 'false' });
+    if (!item.sanctified && !item.corrupted) set('misc', 'sanctified', { option: 'false' });
+  }
 
   if (rarity === 'unique') {
     if (item.name) query.name = item.name;

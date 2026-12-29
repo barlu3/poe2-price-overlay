@@ -635,7 +635,7 @@ footer {
   --frame: #5d4b30;
   --name: #d6d3d1;
   position: fixed;
-  width: 20.5rem;
+  width: 21.5rem;
   padding-bottom: 0.6rem;
   border: 1px solid var(--frame);
   outline: 1px solid #000;
@@ -706,6 +706,11 @@ footer {
 
 #check .value + .note {
   margin-top: 0.15rem;
+}
+
+/* No single word on the last line */
+#check .note {
+  text-wrap: pretty;
 }
 
 #check .note .price-tag {
