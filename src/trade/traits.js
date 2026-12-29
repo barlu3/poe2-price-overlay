@@ -15,7 +15,8 @@
 //   isWorse    for the few modifiers that are better when lower
 //   limits     the least that counts as this close to the item's own value
 //   parts      the item's modifiers that it is made of. Uniques don't need that
-//   strongest  only for totals: the item's modifier that adds the most to it, as { ids, value, limits }
+//   strongest  only for totals: the item's modifier that adds the most to it, as { ids, value, limits }.
+//              An item can have as much in total with less of this one, so its limits are lower
 //   isSum      only for totals: whether more than one modifier adds to it
 
 import { average } from './estimate.js';
@@ -27,11 +28,8 @@ const SHARES = { near: 0.9, close: 0.8, wide: 0.6 };
 const GAPS = { near: 0, close: 0.1, wide: 0.3 };
 // The site compares armour and damage as they would be at this quality.
 const FULL_QUALITY = 20;
-// Offers can be better than the item in one thing, but that only makes up for so much elsewhere.
-const MOST = 1.25;
-// An offer passes for about as good if it lacks no more than this of what counts on the item. Jewels
-// and the like have so few modifiers that a fifth of them is nearly a whole one, so they get less.
-const SLACK = { few: 0.2, all: 0.1 };
+// Twice as good is all that compare() tells apart. Without a drawback of the item, an offer is that good.
+const MOST = 2;
 // The damage is what weapons are bought for.
 const DAMAGE = 3;
 // Modifiers that aren't among those below: some buyers like them, but few pay more for them.
@@ -188,6 +186,8 @@ export function traitsOf(item, findTotal) {
     const limits = (text, all) => (step ? { near: all, close: all, wide: all - step } : limitsOf(text, all));
     const adds = ({ text, values: [value] }) => value * of[text];
     const strongest = rest.filter(({ text }) => text in of).reduce((best, mod) => (adds(mod) > adds(best) ? mod : best));
+    const { near, close, wide } = limits(strongest.text, strongest.values[0]);
+    const isAlone = Object.keys({ ...of, ...also }).length === 1; // nothing else adds to it
     const parts = rest.filter(({ text }) => text in of || text in also);
     traits.push({
       name: total,
@@ -197,7 +197,7 @@ export function traitsOf(item, findTotal) {
       limits: limits(total, value),
       inWords: (limit) => inWords(total, [limit]),
       parts,
-      strongest: { ids: idsOf(strongest), value: strongest.values[0], limits: limits(strongest.text, strongest.values[0]) },
+      strongest: { ids: idsOf(strongest), value: strongest.values[0], limits: isAlone ? { near, close, wide } : { near: close, close: wide, wide } },
       isSum: parts.length > 1,
     });
   }
@@ -269,44 +269,63 @@ export function rangesOf(rolls, lexicon) {
 }
 
 /**
- * How much of what counts on the item an offer has as well: 1 is all of it, 0.8 a fifth less, and
- * above 1 it has more of it.
+ * How much an offer has of what counts on the item, in the one thing where it has the least of it: 1
+ * is as much, 0.8 a fifth less, and above 1 it is better in everything.
  *
- * What only the offer has is left out. It can make the offer the dearer one, but somebody who needs
- * the resistances of one ring has no use for the rarity of items on another. When it did count, 24%
- * rarity made up for 60% of missing resistances, and of all the offers that seemed better than the
- * item, 4 in 10 were really worth less on the made-up markets.
- * @param traits  of the item, from traitsOf()
+ * It isn't the average, because more of one thing doesn't make up for another: whoever needs the
+ * resistances of one ring has no use for the life or the rarity of items on another. An average of 95%
+ * can also hide that a fifth of the life is missing, which is too much for a match.
+ * @param traits  what counts on the item, from traitsOf()
  * @param offer   the offered item
+ * @returns null if nothing counts
  */
 export function compare(traits, offer, findTotal) {
-  const values = equipmentOf(offer);
-  const theirs = byName(traitsOf(offer, findTotal));
-  const weigh = ({ weight }) => Math.min(Math.max(weight, 0.5), 2);
-  let sum = 0;
-  let whole = 0;
-  for (const [name, trait] of byName(traits)) {
-    const twin = theirs.get(name);
-    whole += weigh(trait);
-    sum += weigh(trait) * share(trait, trait.filter ? values[trait.filter] : twin && (twin.value ?? true));
-  }
-  return whole ? sum / whole : 1;
+  const valueOn = valuesOf(offer, findTotal);
+  const shares = [...byName(traits).values()].map((trait) => share(trait, valueOn(trait)));
+  return shares.length ? Math.min(...shares) : null;
 }
 
-/** What compare() must say at least of an offer that is about as good as the item. */
-export const leastOf = ({ category }) => 1 - (ALL_COUNT.includes(category) ? SLACK.all : SLACK.few);
+/**
+ * Whether an offer has as much of every single trait as a search asks for.
+ * @param by  how close to the item's own values: "near", "close" or "wide"
+ */
+export function hasAll(traits, by, offer, findTotal) {
+  const valueOn = valuesOf(offer, findTotal);
+  return [...byName(traits).values()].every((trait) => isWithin(trait, by, valueOn(trait)));
+}
+
+/** The same for a single value. Without a number to it, having the trait is all there is. */
+export function isWithin({ limits, isWorse: isLower }, by, value) {
+  if (!value) return false;
+  const limit = limits[by];
+  return limit === undefined || (isLower ? value <= limit : value >= limit);
+}
+
+/** What an offer has of a trait of the item, as a function: its value, or true if it has no number. */
+function valuesOf(offer, findTotal) {
+  const values = equipmentOf(offer);
+  const theirs = byName(traitsOf(offer, findTotal));
+  // The player can also ask for a single modifier behind a total. Those have no trait of their own.
+  const single = byName(offer.mods.map(traitOf));
+  return ({ name, filter }) => {
+    if (filter) return values[filter];
+    const twin = theirs.get(name) ?? single.get(name);
+    return twin && (twin.value ?? true);
+  };
+}
 
 /** The same modifier can be on an item twice, once from its base and once rolled. */
 function byName(traits) {
   const found = new Map();
   for (const trait of traits) {
-    const { value = 0, weight = 0 } = found.get(trait.name) ?? {};
-    found.set(trait.name, { ...trait, value: trait.value && value + trait.value, weight: weight + trait.weight });
+    const { value = 0, weight = 0, limits = {} } = found.get(trait.name) ?? {};
+    const both = Object.entries(trait.limits).map(([by, limit]) => [by, limit + (limits[by] ?? 0)]);
+    found.set(trait.name, { ...trait, value: trait.value && value + trait.value, weight: weight + trait.weight, limits: Object.fromEntries(both) });
   }
   return found;
 }
 
-/** How much of a trait the offer has, from 0 to a bit more than 1. */
+/** How much of a trait the offer has: 1 for as much as the item. */
 function share({ value, isWorse: isLower }, other) {
   if (value === null) return other ? 1 : 0; // there is nothing to measure, either it has it or not
   const isBad = isDrawback(value, isLower);

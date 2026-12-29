@@ -1,6 +1,7 @@
 // A stand-in for the official trade site: the same addresses and answers, with made-up offers.
 // Run directly to use it with the app: POE2_OVERLAY_TRADE=http://127.0.0.1:8788 npm start
 
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
@@ -56,7 +57,7 @@ export async function startMockTrade({ port = 0, offers = someOffers } = {}) {
       const now = Date.now(); // the same for all, or offers of the same age would come in any order
       const entries = offers(query)
         .filter(({ minutes }) => !isToday || minutes < 24 * 60)
-        .map((offer) => ({ ...offer, listedAt: now - offer.minutes * MINUTE, id: Math.random().toString(16).slice(2) }))
+        .map((offer, i, all) => ({ ...offer, listedAt: now - offer.minutes * MINUTE, id: idOf(offer, all.slice(0, i)) }))
         .sort((a, b) => worth(a) - worth(b));
       for (const entry of entries) listings.set(entry.id, entry);
       const id = `q${found.size + 1}`;
@@ -74,6 +75,13 @@ export async function startMockTrade({ port = 0, offers = someOffers } = {}) {
   mock.url = `http://127.0.0.1:${server.address().port}`;
   mock.close = () => new Promise((resolve) => server.close(resolve));
   return mock;
+}
+
+/** The same offer has the same id in every search, and copies of it have others. */
+function idOf(offer, before) {
+  const content = JSON.stringify(offer);
+  const copies = before.filter((other) => JSON.stringify(other) === content).length;
+  return createHash('sha256').update(`${content}${copies}`).digest('hex').slice(0, 16);
 }
 
 function listing({ id, amount, currency, listedAt, mods = [], tiers = [], stats = [], implicits = [], runes = [], properties = {}, name = '', type = 'Mock', base = type, itemLevel = 82, seller = 'Seller' }) {
@@ -114,6 +122,13 @@ const ADDS_TO = {
   '#% increased Movement Speed': '#% increased Movement Speed',
 };
 const SHOWN_AS = { ar: 'Armour', ev: 'Evasion Rating', es: 'Energy Shield' };
+
+/** What a search finds of these offers, for startMockTrade(): all that have as much of everything as it asks for. */
+export const onSale = (market) => ({ stats: groups }) => {
+  const asked = groups.flatMap(({ filters }) => filters).map(({ id, value }) => [ADDS_TO[textOf.get(id)] ?? textOf.get(id), value?.min ?? 1]);
+  const has = ({ mods, runes = [] }, text) => [...mods, ...runes].filter((line) => line.replace(/^\+?[\d.]+/, '#') === text).reduce((sum, line) => sum + parseFloat(line), 0);
+  return market.filter((offer) => asked.every(([text, least]) => has(offer, text) >= least));
+};
 
 /** 23 offers from 2 to 8 divine, listed over the last two days. The dearer ones have more of what was asked for. */
 export function someOffers({ stats: groups, filters }) {

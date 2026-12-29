@@ -9,7 +9,7 @@
 import { displayHotkey } from '../shared/hotkey.js';
 import { formatPrice, pickUnit } from '../shared/pricing.js';
 import { formatAge } from '../trade/estimate.js';
-import { amountTag, comparison, daily, demandFor, headline, listOf, note, percent, place, title, when } from './check.js';
+import { amountTag, asEstimated, comparison, daily, demandFor, headline, listOf, note, percent, place, title, when } from './check.js';
 import { h, svg } from './dom.js';
 import { tierTags } from './parts.js';
 
@@ -215,7 +215,7 @@ function rebuildForm() {
 /** What the player's own search has found so far. */
 function outcome({ total, isLoose, looked, found, isSearching }) {
   if (total === 0) return 'Nobody is selling one like this. Untick something or lower a number.';
-  if (!isLoose) return `${total.toLocaleString('en-US')} on sale match your search`;
+  if (!isLoose) return `${total.toLocaleString('en-US')} on sale ${total === 1 ? 'matches' : 'match'} your search`;
   const enough = found.length === 0 ? 'none has' : found.length === 1 ? 'one has' : `${found.length} have`;
   const rest = found.length || isSearching ? '' : ' “Open trade site” goes through all of them, if you are signed in there.';
   return `The trade site found these totals too complex, so the app added them up itself. Of the ${looked} cheapest that came into question, ${enough} what you asked for.${rest}`;
@@ -223,13 +223,12 @@ function outcome({ total, isLoose, looked, found, isSearching }) {
 
 function renderSummary() {
   const { root, view, data, settings } = latest;
-  const { isEdited, total, isSearching, problem, found } = view.check;
-  const cheapest = found?.find(({ inBase }) => inBase);
+  const { isEdited, total, value, isSearching, problem } = view.check;
   const { dataset } = data;
   const parts = [];
   if (view.isOpening) parts.push(note('Opening the trade site…'));
   if (!isEdited) parts.push(...headline(view, dataset, settings));
-  else if (cheapest) parts.push(h('div', { class: 'value' }, h('span', { class: 'about' }, 'from'), amountTag(cheapest.amount, cheapest.name, cheapest.picture)));
+  else if (value) parts.push(...asEstimated(view.check, dataset, settings.reference));
   if (isEdited && total !== undefined) parts.push(note(outcome(view.check)));
   if (isEdited && view.check.demand) parts.push(demandFor(view.check));
   if (problem) parts.push(h('p', { class: 'problem' }, problem));
@@ -254,7 +253,7 @@ function renderResults() {
   const canCompare = kind !== 'same';
   const heads = [
     ['price', 'Price'],
-    canCompare && (kind === 'rolls' ? ['match', 'Rolled', '100% is a perfect roll'] : ['match', 'Match', 'How much of what counts on yours it has. Green: about as good']),
+    canCompare && (kind === 'rolls' ? ['match', 'Rolled', '100% is a perfect roll'] : ['match', 'Match', 'It has at least this much of everything that counts on yours. Green: a match']),
     item.rarity === 'gem' ? ['level', 'Level', 'Level of the gem'] : ['level', 'iLvl', 'Item level'],
     ['listed', 'Listed', 'How long ago'],
     ['seller', 'Seller'],
@@ -271,7 +270,7 @@ function renderResults() {
 
 function offerRow(offer, kind, canCompare) {
   const { dataset } = latest.data;
-  const { id, amount, name, picture, match, isAsGood, level, listedAt, seller, inBase } = offer;
+  const { id, amount, name, picture, match, isMatch, level, listedAt, seller, inBase } = offer;
   // For prices in an unusual currency, what they come to in the usual one.
   const unit = inBase && pickUnit(inBase, dataset.refs, latest.settings.reference);
   const converted = unit && unit.short !== name ? `≈ ${formatPrice(inBase / unit.inBase)} ${unit.short}` : '';
@@ -293,7 +292,7 @@ function offerRow(offer, kind, canCompare) {
       },
     },
     h('td', {}, amountTag(amount, name, picture), converted && when(converted)),
-    canCompare && h('td', { class: isAsGood && kind !== 'rolls' ? 'good' : '' }, match === null ? '–' : percent(match)),
+    canCompare && h('td', { class: isMatch && kind !== 'rolls' ? 'good' : '' }, match === null ? '–' : percent(match)),
     h('td', {}, level ?? '–'),
     h('td', {}, formatAge(Date.now() - listedAt)),
     h('td', { class: 'seller' }, seller ?? ''),

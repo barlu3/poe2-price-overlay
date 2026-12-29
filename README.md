@@ -132,8 +132,10 @@ After the second **Ctrl+D** every modifier of the item has a line with a tick, i
 most.
 
 - **Ticked** modifiers are asked for. At first those are the ones the app thinks the price depends on,
-  a little below your rolls. Example: with +158 mana, *Close* asks for at least 126 (80%), so rings
+  a little below your rolls. Example: with +158 mana, *Near* asks for at least 142 (90%), so rings
   that are slightly worse count as well. Asking for exactly your rolls mostly finds nothing.
+- If hardly any offer matches, the numbers are lower, because that is the search which found the
+  closest ones.
 - **Loose, Close, Near, Same** set all numbers at once. You can also type them, and leave one empty.
 - "Adds 1 to 53 damage" counts as its average, 27. That is how the trade site does it.
 - The buttons below switch between any base and only this one, corrupted or not, and how long ago an
@@ -145,9 +147,10 @@ The offers in the panel have their price, match, item level, age and seller. Poi
 whole item, with the tiers and your own roll beside each modifier: green is better than yours, red is
 worse.
 
-**Match** is how much of what counts on your item an offer has as well, and green means about as
-good. It says nothing about what only the offer has. A ring with 24% rarity and 36% resistances is no
-replacement for one with 96% resistances, although somebody else may pay more for it.
+**Match** is how much an offer has of what counts on your item, at its weakest point. With all of the
+life but only 74% of the resistances, it is a 74% match. From about 90% on it counts as a match and is
+green. It says nothing about what only the offer has. A ring with 24% rarity and 36% resistances is
+no replacement for one with 96% resistances, although somebody else may pay more for it.
 
 If the trade site in your browser calls a search too complex, sign in there. It allows bigger
 searches then. When that happens to the panel, which is never signed in, the app adds up the totals
@@ -187,23 +190,31 @@ This is how it gets from the rolls to a value:
 1. It sorts the modifiers by how much they matter for the price. That depends on what they are and
    how high they rolled. Life, resistances, damage and defences are added up first, as buyers do.
    Crafted modifiers count like all others.
-2. It searches for items of the same kind that have the important ones at least 80% as high. Of
-   several resistances, only the highest has to match. If there are more than 30 such items, it asks
-   for higher rolls and more of the modifiers. If there are fewer than 3, it asks for less.
-3. It compares the 20 cheapest of them with the item, modifier by modifier, and keeps those that
-   match by at least 80%. For jewels, relics, charms and tablets it is 90%, as they have so few
-   modifiers.
-4. The value is the middle one of the three cheapest that are left. If fewer than eight items came up
-   at all, it is the cheapest one. Of so few, most are only still there because they cost too much.
+2. It searches for items of the same kind that have at least 90% of **each** important one. Those are
+   the matches. If there are more than 40, it asks for more of the modifiers.
+3. The value is the middle of the cheapest quarter of the matches, but of at least three. The very
+   cheapest are often mistakes. If there are fewer than eight matches, it is the cheapest one. Of so
+   few, most are only still there because they cost too much.
+4. If there are only one or two, it also looks for offers with a bit less, down to 60%. The value is
+   then between the cheapest match, which mostly costs too much, and the cheapest of the three closest
+   others, which lacks something.
+5. If there is no match at all, the panel says so and shows no value. What the closest ones cost is
+   only a rough guide.
 
-With uniques it works the same way, by where each roll is between the worst and the best.
+With uniques it works the same way. There, a match has each roll at most a tenth of its range below
+yours.
+
+Asking for 90% of everything is what [Exiled Exchange 2](https://github.com/Kvan7/Exiled-Exchange-2)
+does as well. Up to version 1.7, this app asked for less and took the average. That found more offers,
+but many of them were worse items, so the values came out too low.
 
 | The panel says | When | How far off, in tests |
 | --- | --- | --- |
-| Good estimate | Uniques whose rolls the app knows | Half of them less than 1.4 times too high or low |
-| Rough estimate | Rare and magic items | Half of them less than 1.8 times, one in ten more than 4 times |
-| Very rough estimate | Fewer than three offers are as good, or they are only loosely similar | Half of them less than 2.3 times |
-| over 5 div | None of the offers is as good, so it is worth more than that | |
+| Good estimate | Uniques with three matches or more | Half of them less than 1.3 times too high or low |
+| Rough estimate | Rare and magic items with eight matches or more, uniques with fewer than three | Half of them less than 1.9 times, one in ten more than 5 times |
+| Very rough estimate | Rare and magic items with fewer matches, or with a modifier the app doesn't know | Half of them less than 2.2 times, one in ten more than 7 times |
+| up to 5 div | Only one or two are on sale, and nothing else comes close. It can be worth much less | |
+| No match | Nothing on sale has enough of everything that counts. That was one rare item in seven | |
 
 **The tests used made-up markets**, in which the true value of every item is known. The real one may
 behave differently, so take the value of a rare item as a starting point. The app doesn't know which
@@ -211,8 +222,8 @@ modifiers go well together, and it leaves out runes, since those could be put on
 
 One cheap offer proves little. Pricing a whole stash tab at 1 Exalted Orb is
 [common advice](https://vulkk.com/2024/12/19/path-of-exile-2-trading-everything-you-need-to-know/), so
-a low price can also mean that nobody looked at the item. That is why the value comes from three
-offers.
+a low price can also mean that nobody looked at the item. That is why the value comes from several
+offers wherever there are enough.
 
 #### Demand
 
@@ -223,14 +234,15 @@ still there tell something:
 
 | Demand | When | Sold within a day, in tests |
 | --- | --- | --- |
-| low | An offer that is as good and costs no more than the value has been waiting for over a day | 2 in 10 |
-| high | There is none, and the three cheapest comparable offers are only hours old | 6 in 10 |
-| medium | Neither | 4 in 10 |
-| unclear | There are fewer than three comparable offers among the cheapest | |
+| high | Matches that cost no more than the value are typically less than 12 hours old | 5 in 10 |
+| medium | They are older than that | 2 in 10 |
+| low | They have typically been waiting for more than two days | 1 in 10 |
+| unclear | There are fewer than three matches, and none of them has been waiting that long | |
 
-Here "as good" means a match of at least 90%, or for uniques, rolls that are as good. The panel says
-which offers it judges by. Below that is how many similar items are on sale, and how many of those
-were listed since yesterday. That is no sign of demand: they may be selling well or piling up.
+Buyers take these offers first, so whatever is still there after days is something that nobody wants
+for that price. The panel says which offers it judges by. Below that is how many matches are on sale,
+and how many of those were listed since yesterday. That is no sign of demand: they may be selling well
+or piling up.
 
 These tests used made-up markets as well, with different habits of buyers and sellers. The app shows no
 number of sales, because there is no way to work it out. The best guess from the offers was no better
@@ -253,12 +265,13 @@ same way, but that is no permission. One player who used it
 GGG. **Turn it on only if you accept that risk for your account.**
 
 The site also allows only so many searches in a few minutes, probably counted together with those in
-your browser. A look-up takes one to four of them, which is enough for about seven items in five
+your browser. A look-up takes one to four of them, which is enough for about ten items in five
 minutes. The app keeps count, leaves out the less important searches when they run low, and says so if
 you have to wait. Looking at the same item again within five minutes costs nothing.
 
-When the site is busy, it may call a search too complex. The app then asks for fewer modifiers until
-you close it, and calls the result a very rough estimate.
+The site may call a search with totals such as "total Elemental Resistance" too complex. The app then
+asks for less until you close it, and works out itself which of the offers match. It looks at up to 50
+of them, so it can only say about how many there are.
 
 ### Currency (Ctrl+G)
 

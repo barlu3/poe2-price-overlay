@@ -80,15 +80,33 @@ test('asks for damage and defences with the site’s own filters', () => {
 test('can do without the site’s totals, with the modifier that adds the most to each', () => {
   const light = (lines, ...mods) => similar(withMods(lines, ...mods), 'close', { isLight: true }).stats.map(wanted);
   assert.deepEqual(light(items.rareRing, '+20% to cold resistance', '+30% to fire resistance', '+50 to maximum life', '+20 to strength'), [
-    { '#% to Fire Resistance': 24, '# to maximum Life': 40, '# to Strength': 16 },
+    { '#% to Fire Resistance': 18, '# to maximum Life': 30, '# to Strength': 16 },
   ]);
-  assert.deepEqual(light(items.rareRing, '+30% to fire resistance', '+12% to all elemental resistances'), [{ '#% to all Elemental Resistances': 10 }], 'it adds three times 12');
+  assert.deepEqual(light(items.rareRing, '+30% to fire resistance', '+12% to all elemental resistances'), [{ '#% to all Elemental Resistances': 7 }], 'it adds three times 12');
   assert.deepEqual(light(items.rareBoots, '30% increased movement speed'), [{ '#% increased Movement Speed': 30 }], 'less of it is another matter');
   const [{ filters }] = similar(withMods(items.rareRing, '+15% to fire and chaos resistances'), 'close', { isLight: true }).stats;
-  assert.deepEqual(filters.map(({ value }) => value), [{ min: 12 }], 'only once, although it is the strongest of two totals');
+  assert.deepEqual(filters.map(({ value }) => value), [{ min: 9 }], 'only once, although it is the strongest of two totals');
   const [unset] = light(items.rareRing, 'grants 1 additional skill slot', '+20% to cold resistance', '+30% to fire resistance');
-  assert.equal(unset['#% to Fire Resistance'], 24, 'whatever comes before it');
+  assert.equal(unset['#% to Fire Resistance'], 18, 'whatever comes before it');
   assert.ok(!('#% to Cold Resistance' in unset));
+});
+
+test('then it asks for less of that one, as others can add to it', () => {
+  const lines = withMods(items.rareRing, '+20% to cold resistance', '+30% to fire resistance');
+  assert.deepEqual(wanted(similar(lines, 'near').stats[0]), { '#% total Elemental Resistance': 45 });
+  assert.deepEqual(['near', 'close', 'wide'].map((by) => wanted(similar(lines, by, { isLight: true }).stats[0])['#% to Fire Resistance']), [24, 18, 18]);
+});
+
+test('leaves out copies and sanctified items, which have prices of their own', () => {
+  const misc = (changes) => {
+    const { mirrored, sanctified } = search(items.rareRing, changes).filters.misc_filters?.filters ?? {};
+    return [mirrored?.option, sanctified?.option];
+  };
+  assert.deepEqual(misc(), ['false', 'false']);
+  assert.deepEqual(misc({ mirrored: true }), [undefined, 'false']);
+  assert.deepEqual(misc({ sanctified: true }), ['false', undefined]);
+  assert.deepEqual(misc({ corrupted: true }), ['false', undefined]);
+  for (const lines of [items.uniqueHelmet, items.gem]) assert.ok(!('mirrored' in search(lines).filters.misc_filters.filters));
 });
 
 test('either id of a modifier that has several will do', () => {

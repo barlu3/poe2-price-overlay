@@ -15,7 +15,7 @@ const TIMEOUT = 10_000;
 // Looking at the same item again within this time shows the earlier answer.
 const KEEP = 5 * 60_000;
 // The site hands out at most this many offers per request.
-const PER_REQUEST = 10;
+export const PER_REQUEST = 10;
 // A wait up to this long is still better than having to press the key again. The shortest limit of
 // the site is a number of searches in 10 seconds.
 const PATIENCE = 11_000;
