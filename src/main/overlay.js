@@ -141,12 +141,15 @@ export class Overlay extends EventEmitter {
     this.#leash = setInterval(() => this.hasLeft(cursor) && this.hide(), LEASH_CHECK);
   }
 
-  /** @param item the game item to select in the table, or null to start with an empty search */
-  showTable(bounds, item) {
+  /**
+   * @param item           the game item to select in the table, or null to start with an empty search
+   * @param showsSettings  whether to open the settings in it
+   */
+  showTable(bounds, item, { showsSettings = false } = {}) {
     this.#leaveItem();
     this.#place(bounds);
     this.mode = 'table';
-    this.#sendView({ mode: 'table', item });
+    this.#sendView({ mode: 'table', item, showsSettings });
     this.window.setIgnoreMouseEvents(false);
     this.window.show();
     this.window.setAlwaysOnTop(true, 'screen-saver');

@@ -130,7 +130,9 @@ export class TradeSite {
     if (response.ok && answer && !answer.error) return answer;
     // The site explains itself in the answer: { error: { code, message } }
     const reason = answer?.error?.message;
-    this.log(`trade site: ${response.status} ${reason ?? 'without a reason'} for ${address} ${body ? JSON.stringify(body.query) : ''}`);
+    // Its limits count per "Ip", and per "Account" as well if it knows the player.
+    const limits = response.headers.get('x-rate-limit-rules') ?? '?';
+    this.log(`trade site: ${response.status} ${reason ?? 'without a reason'} for ${address} (limits per ${limits}) ${body ? JSON.stringify(body.query) : ''}`);
     if (response.status === 429) throw busy(Math.max(allowance.waitFor(), 1000));
     if (/too complex/i.test(reason)) throw new TooComplexError();
     throw new TradeError(reason ? `The trade site said: ${reason}` : `The trade site refused the request (${response.status}).`);

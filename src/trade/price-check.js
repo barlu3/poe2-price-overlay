@@ -50,6 +50,9 @@ const NOTHING_REFUSED = { withTotals: Infinity, light: Infinity, bare: Infinity 
 // item, and typically cost a fifth of what it is worth.
 const LEAST = 2;
 
+/** The site finds even the smallest search that makes sense too complex. */
+class RefusedError extends TooComplexError {}
+
 export class PriceCheck {
   #lexicon;
   #tiers;
@@ -141,7 +144,8 @@ export class PriceCheck {
    *                      null if it has none of that. "totals" are such sums of several modifiers as
    *                      the price hangs on, and "missing" is what only the player's item has
    *   { isShort }        something was left out because the site allows only so many searches
-   *   { problem }        why the trade site gave no answer
+   *   { problem, isRefused }  why the trade site gave no answer, and whether that is because it takes
+   *                      hardly any searches right now
    */
   async run(item, { league, dataset, offersInPanel, signal, onStep }) {
     // Uniques can share a name with something on the exchange, but are never sold there.
@@ -221,8 +225,13 @@ export class PriceCheck {
       });
     } catch (error) {
       if (signal?.aborted || !(error instanceof TradeError)) throw error;
-      advance({ isSearching: false, problem: error.message });
+      advance({ isSearching: false, problem: error.message, isRefused: error instanceof RefusedError });
     }
+  }
+
+  /** Call when the player has signed in or out, as the site then takes more or less. */
+  forgetLimits() {
+    this.#forgetAt = 0;
   }
 
   /** The address of the search that the player put together. Without edits it is the app's own. */
@@ -244,7 +253,7 @@ export class PriceCheck {
   async searchEdited(item, edits, { league, dataset, signal, onStep }) {
     const filters = this.#filtersFor(item, dataset);
     const how = this.#compareBy(item, knownAbout(item, dataset));
-    let step = { isEdited: true, isSearching: true, isLoose: false, looked: 0, isShort: false, total: undefined, value: null, demand: null, found: [], problem: undefined };
+    let step = { isEdited: true, isSearching: true, isLoose: false, looked: 0, isShort: false, total: undefined, value: null, demand: null, found: [], problem: undefined, isRefused: false };
     const advance = (more) => onStep((step = { ...step, ...more }));
     advance();
     try {
@@ -270,7 +279,7 @@ export class PriceCheck {
       advance({ total: result.total, isLoose, isSearching: false, value: value && { ...value, isMost: matching < ENOUGH }, demand });
     } catch (error) {
       if (signal?.aborted || !(error instanceof TradeError)) throw error;
-      advance({ isSearching: false, problem: error.message });
+      advance({ isSearching: false, problem: error.message, isRefused: error instanceof RefusedError });
     }
   }
 
@@ -330,7 +339,7 @@ export class PriceCheck {
     }
     if (least === undefined && this.#refused.bare > 1) throw new TooComplexError(); // the player can ask for less
     const minutes = Math.ceil((this.#forgetAt - this.now()) / 60_000);
-    throw new TooComplexError(`At the moment, the trade site refuses even small searches unless you are signed in, and this app never is. Your browser can still search if you are signed in there. The app asks again in ${minutes === 1 ? 'a minute' : `${minutes} minutes`} at the earliest.`);
+    throw new RefusedError(`At the moment, the trade site refuses even small searches. The app asks again in ${minutes === 1 ? 'a minute' : `${minutes} minutes`} at the earliest.`);
   }
 
   /**
