@@ -61,6 +61,7 @@ function offTheExchange({ check, isOpening }, dataset, settings) {
   return [
     ...headline({ check, isOpening }, dataset, settings),
     problem && h('p', { class: 'problem' }, problem),
+    aboutRefusal(check, settings, ' twice'),
     isSearching && note('Searching the trade site…'),
     ...(kind === 'rolls' ? rolls(check, one, dataset, reference) : kind === 'similar' ? modifiers(check) : []),
     kind !== 'same' && item.unread.length > 0 && note(`Not counted, as this app doesn’t know it: ${item.unread.map((text) => `“${text}”`).join(', ')}`),
@@ -69,6 +70,17 @@ function offTheExchange({ check, isOpening }, dataset, settings) {
     isShort && note('The trade site allows only so many searches at a time. In a few minutes this can be more exact.'),
     item.candidates && listOf('It can be one of these', possible(item.candidates, seen, dataset, reference)),
   ];
+}
+
+/** What to do if the trade site refuses even small searches. "times" is how often to press the key for the table. */
+export function aboutRefusal({ isRefused }, { hotkey, isSignedIn }, times) {
+  if (!isRefused) return null;
+  const where = `the settings at the top right of the price table (${displayHotkey(hotkey)}${times})`;
+  return note(
+    isSignedIn
+      ? `It should take more, as you are signed in. Perhaps your login has run out. To renew it, open ${where}, sign out and sign in again.`
+      : `It takes more from players who are signed in. To sign in, open ${where}. Or search in your browser if you are signed in there.`,
+  );
 }
 
 /** The value as far as it is known, or why it isn't. */

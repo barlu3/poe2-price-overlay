@@ -152,10 +152,9 @@ life but only 74% of the resistances, it is a 74% match. From about 90% on it co
 green. It says nothing about what only the offer has. A ring with 24% rarity and 36% resistances is
 no replacement for one with 96% resistances, although somebody else may pay more for it.
 
-If the trade site in your browser calls a search too complex, sign in there. It allows bigger
-searches then. When that happens to the panel, which is never signed in, the app asks for less and
-checks the rest itself. It goes through up to 50 of the cheapest offers and shows those that have what
-you asked for.
+If the trade site in your browser calls a search too complex, sign in there. It allows bigger searches
+then. When that happens to the panel, the app asks for less and checks the rest itself. It goes
+through up to 50 of the cheapest offers and shows those that have what you asked for.
 
 ### Going to a seller's hideout
 
@@ -176,7 +175,8 @@ app would have to use your login. GGG doesn't allow other programs to do that. T
 overlay built it and [took it out the same day](https://github.com/Maselkov/poe-waytrade/pull/69),
 saying that GGG had locked an account over it. Path of Building
 [only links to the offer](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/issues/1667)
-as well.
+as well. This stays so if you [sign in to the app](#signing-in-optional). It uses the login for
+searches only.
 
 ### Estimates from live offers (off by default)
 
@@ -273,7 +273,8 @@ you have to wait. Looking at the same item again within five minutes costs nothi
 #### When the site finds a search too complex
 
 The site limits how much a search may ask for. The limit is lower for visitors who aren't signed in,
-like this app, and it moves. On 30 December 2026, price checkers suddenly
+like this app unless you [sign in](#signing-in-optional), and it moves. On 30 December 2026, price
+checkers suddenly
 [could hardly search at all](https://github.com/Hsiung-Shao/exile-appraiser/issues/248), while the
 site still worked for players who were signed in.
 
@@ -289,7 +290,33 @@ match, and for a rare item with half of its modifiers the value is often too low
 half of these items were worth at least 1.6 times as much. The panel says so. If the site refuses even
 that, there is no value, and pressing **Ctrl+D** two more times opens the search in your browser.
 
-The app keeps to what the site accepted for 15 minutes and then tries the full search again.
+The app keeps to what the site accepted for 15 minutes and then tries the full search again. After you
+sign in or out, it does so right away.
+
+#### Signing in (optional)
+
+With **Estimates from live offers** on, the settings also have **Sign in…** for your account on the
+trade site. The app's searches then count as yours, and the site takes bigger ones from players than
+from visitors.
+
+1. Click **Sign in…**. A window opens with GGG's own login page. Its title always shows whose page you
+   are on: `www.pathofexile.com`, or for example Steam's if you sign in that way.
+2. Sign in there. The window closes by itself, and the settings say **Trade site: signed in**. If it
+   stays open although you are signed in, close it. The app then checks once more.
+
+**What the app has of your account:** the cookie that the site gave the login window, in
+`%APPDATA%\PoE2 Price Overlay`, where Windows encrypts it for your user. That protects a copy of the
+file, but not against malware on your PC. The app doesn't read your password, and forgets everything
+else that the window had. It sends the cookie only to the trade site, along with the searches you
+start. The login may run out after a while, and then you have to sign in again.
+
+**Sign out** deletes the cookie from your PC. Do that before you uninstall the app, because
+uninstalling leaves the folder above. It doesn't end the login on GGG's side.
+
+**The risk:** without the login, GGG sees only which internet address these searches come from. With
+it, your account is on each of them, and the rules above don't allow them. Exiled Exchange 2 has such a
+login as well, but that is no permission either. If you don't want to risk your account, stay signed
+out and search in your browser.
 
 ### Currency (Ctrl+G)
 
@@ -357,8 +384,8 @@ npm run dist     # build the Windows installer into dist/
 ```
 
 `node test/mock-api.js` serves made-up prices on port 8787, and `node test/mock-trade.js` a small
-trade site on port 8788. Set `POE2_OVERLAY_API` and `POE2_OVERLAY_TRADE` to their addresses to work
-without the real ones.
+trade site on port 8788, where any password will do. Set `POE2_OVERLAY_API` and `POE2_OVERLAY_TRADE`
+to their addresses to work without the real ones.
 
 ```
 src/main/      Electron main process
@@ -368,6 +395,7 @@ src/main/      Electron main process
   tooltip-reader.js  runs the reader in a thread of its own
   item-grabber.js    Ctrl+G: gets the hovered item through the clipboard
   prices.js          downloads prices whenever poe2scout has new ones, and caches them
+  account.js         signing in to the trade site, in a window of its own
   overlay.js         the transparent window: hidden, card, panel or table
   settings.js
 src/reader/    from a picture of the game to the lines of an item's description

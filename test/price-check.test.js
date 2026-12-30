@@ -56,7 +56,7 @@ async function setUp(t, options) {
       ...query.filters.equipment_filters?.filters,
       ...(query.filters.trade_filters?.filters.indexed && { isToday: true }),
     }));
-  return { mock, run, edited, asked, searches, clock, log };
+  return { mock, check, run, edited, asked, searches, clock, log };
 }
 
 /** The search in the address of a page. */
@@ -243,7 +243,7 @@ test('keeps to what the site refused, but not for long', async (t) => {
   mock.room = 1;
   const [refused, problem] = await count(RING);
   assert.equal(refused, 3);
-  assert.match(problem, /refuses even small searches unless you are signed in, and this app never is.* asks again in 15 minutes at the earliest\.$/);
+  assert.match(problem, /refuses even small searches\. .* asks again in 15 minutes at the earliest\.$/);
   // Every refused search counts towards the few that the site allows.
   clock.now += 14.5 * 60_000;
   const [again, same] = await count(ring('+100 to maximum life', '+80% to cold resistance', '+30% to chaos resistance'));
@@ -254,6 +254,31 @@ test('keeps to what the site refused, but not for long', async (t) => {
   const [, nothing] = await count(RING);
   assert.equal(nothing, undefined);
   assert.equal(othersIn(asked('/search/').at(-1)).length > 1, true, 'with everything again');
+});
+
+test('asks again right after the player has signed in', async (t) => {
+  const { mock, check, run, edited, asked } = await setUp(t);
+  mock.wantsLogin = true;
+  const refused = (await run(RING)).at(-1);
+  assert.deepEqual([refused.isRefused, refused.isSearching], [true, false]);
+  const own = (await edited(RING, (edits) => edits.lines.forEach((line, i) => (line.isOn = i === 0)))).steps.at(-1);
+  assert.equal(own.isRefused, true, 'the same for the player’s own search');
+
+  mock.wantsLogin = false;
+  const before = asked('/search/').length;
+  assert.equal((await run(RING)).at(-1).isRefused, true);
+  assert.equal(asked('/search/').length, before);
+  check.forgetLimits();
+  const last = (await run(RING)).at(-1);
+  assert.equal(last.problem, undefined);
+  assert.equal(othersIn(asked('/search/').at(-1)).length > 1, true, 'with everything again');
+});
+
+test('only a refusal is something that signing in helps with', async (t) => {
+  const { mock, run } = await setUp(t);
+  mock.limit = 60;
+  const last = (await run(RING)).at(-1);
+  assert.deepEqual([typeof last.problem, last.isRefused], ['string', false]);
 });
 
 test('for a unique, its name will do', async (t) => {

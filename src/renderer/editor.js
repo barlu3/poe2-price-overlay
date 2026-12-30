@@ -9,7 +9,7 @@
 import { displayHotkey } from '../shared/hotkey.js';
 import { formatPrice, pickUnit } from '../shared/pricing.js';
 import { formatAge } from '../trade/estimate.js';
-import { amountTag, asEstimated, comparison, daily, demandFor, headline, listOf, note, percent, place, title, when } from './check.js';
+import { aboutRefusal, amountTag, asEstimated, comparison, daily, demandFor, headline, listOf, note, percent, place, title, when } from './check.js';
 import { h, svg } from './dom.js';
 import { tierTags } from './parts.js';
 
@@ -232,6 +232,7 @@ function renderSummary() {
   if (isEdited && total !== undefined) parts.push(note(outcome(view.check)));
   if (isEdited && view.check.demand) parts.push(demandFor(view.check));
   if (problem) parts.push(h('p', { class: 'problem' }, problem));
+  parts.push(...[aboutRefusal(view.check, settings, '')].filter(Boolean));
   if (isSearching && !view.isOpening) parts.push(note('Searching the trade site…'));
   if (!settings.offersInPanel) parts.push(note(`Live offers are off, so this opens your search in the browser. The settings say why (${displayHotkey(settings.hotkey)}, then the gear).`));
   root.querySelector('.summary').replaceChildren(...parts);

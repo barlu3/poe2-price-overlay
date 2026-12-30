@@ -17,17 +17,19 @@
 //   ItemGrabber  which item is under the cursor? (first hotkey, through the clipboard)
 //   ItemCheck    what is the item under the cursor worth? (second hotkey, from a picture)
 //   PriceService what do uniques and everything on the exchange cost?
+//   Account      the player's login to the trade site, if they want the app to use it
 //   Overlay      the window that shows it (page in ../renderer)
 
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { app, clipboard, globalShortcut, ipcMain, Menu, net, screen, session, shell, Tray } from 'electron';
+import { app, BrowserWindow, clipboard, globalShortcut, ipcMain, Menu, net, screen, session, shell, Tray } from 'electron';
 import uiohook from 'uiohook-napi';
 import { TapFilter, displayHotkey, parseHotkey, toAccelerator } from '../shared/hotkey.js';
 import { PriceCheck } from '../trade/price-check.js';
 import { TradeSite } from '../trade/site.js';
+import { Account } from './account.js';
 import { GameWindow } from './game-window.js';
 import { ItemCheck } from './item-check.js';
 import { ItemGrabber } from './item-grabber.js';
@@ -83,6 +85,20 @@ function start() {
     cacheDir: userData,
     league: settings.get('league'),
   });
+  const account = new Account({
+    base: TRADE,
+    settings,
+    log,
+    home: session.defaultSession, // the one that net.fetch uses
+    trial: session.fromPartition('sign-in'), // without "persist:" in its name, it is never on the disk
+    openWindow: (options) => new BrowserWindow(options),
+  });
+  const priceCheck = new PriceCheck({
+    names: JSON.parse(readFileSync(NAMES, 'utf8')),
+    tiers: JSON.parse(readFileSync(TIERS, 'utf8')),
+    site: new TradeSite({ fetch: net.fetch, base: TRADE, log }),
+    base: TRADE,
+  });
   const itemCheck = new ItemCheck({
     game,
     overlay,
@@ -90,12 +106,7 @@ function start() {
     settings,
     log,
     reader: new TooltipReader(),
-    check: new PriceCheck({
-      names: JSON.parse(readFileSync(NAMES, 'utf8')),
-      tiers: JSON.parse(readFileSync(TIERS, 'utf8')),
-      site: new TradeSite({ fetch: net.fetch, base: TRADE, log }),
-      base: TRADE,
-    }),
+    check: priceCheck,
   });
 
   // ---- Hotkeys ------------------------------------------------------------------------------
@@ -191,10 +202,11 @@ function start() {
 
   let openedFromGame = false;
 
-  function openTable(item = null) {
+  /** @param showsSettings  whether the settings in it are open as well */
+  function openTable(item = null, { showsSettings = false } = {}) {
     openedFromGame = game.hasFocus;
     const area = openedFromGame ? game.bounds : screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
-    overlay.showTable(area, item);
+    overlay.showTable(area, item, { showsSettings });
     if (openedFromGame) {
       gameMissedRelease = true;
       takeFocus('hotkey');
@@ -266,6 +278,7 @@ function start() {
       hotkey: settings.get('hotkey'),
       checkHotkey: settings.get('checkHotkey'),
       offersInPanel: settings.get('offersInPanel'),
+      isSignedIn: account.isSignedIn,
       reference: settings.get('reference'),
       version: app.getVersion(),
       gameFound: game.isFound,
@@ -286,6 +299,8 @@ function start() {
     searchOffers: (edits) => itemCheck.search(edits),
     openOffers: (edits) => itemCheck.open(edits),
     visitSeller: (id) => itemCheck.visit(id),
+    signIn: () => account.signIn(),
+    signOut: () => account.signOut(),
     openSite: () => shell.openExternal(SITE),
     showLog: () => shell.showItemInFolder(log.file),
     quit: () => app.quit(),
@@ -322,6 +337,13 @@ function start() {
   prices.on('change', () => {
     if (prices.status.error) log(prices.status.error);
     sendData();
+  });
+
+  account.on('change', (isSignedIn) => {
+    priceCheck.forgetLimits();
+    sendSettings();
+    // The login window has closed by itself, so this says what came of it.
+    if (isSignedIn) openTable(null, { showsSettings: true });
   });
 
   // ---- Tray ---------------------------------------------------------------------------------
@@ -361,6 +383,7 @@ function start() {
   log(`started, version ${app.getVersion()}`);
   game.track(settings.get('gameWindowTitle'));
   prices.start();
+  account.start();
   // One refresh an hour while playing, so prices are already current when the hotkey is pressed.
   setInterval(() => game.isFound && prices.refreshIfStale(), MINUTE);
   // Showing the table at launch proves the app is running and is where the hotkey is explained.

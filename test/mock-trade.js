@@ -22,10 +22,11 @@ export const textOf = new Map(Object.entries(stats).flatMap(([text, ids]) => ids
  *          that wait in seconds, "rule" and "state" to change the allowance and how much of it is
  *          said to be used (see allowance.js for what they mean), or "most" to refuse searches with
  *          more modifiers than that. "refuses" does the same by the id of a modifier, and "room" by
- *          the number of modifiers and all other filters together
+ *          the number of modifiers and all other filters together. With "wantsLogin", it refuses all
+ *          searches from visitors
  */
 export async function startMockTrade({ port = 0, offers = someOffers } = {}) {
-  const mock = { requests: [], limit: 0, rule: '100:10:60', state: '1:10:0', most: Infinity, room: Infinity, refuses: () => false };
+  const mock = { requests: [], limit: 0, rule: '100:10:60', state: '1:10:0', most: Infinity, room: Infinity, refuses: () => false, wantsLogin: false };
   const found = new Map();
   const listings = new Map();
 
@@ -33,7 +34,7 @@ export async function startMockTrade({ port = 0, offers = someOffers } = {}) {
     let body = '';
     for await (const chunk of request) body += chunk;
     const url = new URL(request.url, 'http://mock');
-    const sent = { method: request.method, path: url.pathname, query: url.searchParams, headers: request.headers, body: body ? JSON.parse(body) : null };
+    const sent = { method: request.method, path: url.pathname, query: url.searchParams, headers: request.headers, body: request.headers['content-type'] === 'application/json' ? JSON.parse(body) : null };
     mock.requests.push(sent);
 
     const send = (status, answer, headers = {}) => {
@@ -43,17 +44,32 @@ export async function startMockTrade({ port = 0, offers = someOffers } = {}) {
     if (mock.limit) return send(429, { error: { code: 3, message: 'Rate limit exceeded' } }, { 'Retry-After': String(mock.limit) });
     const limits = { 'X-Rate-Limit-Rules': 'Ip', 'X-Rate-Limit-Ip': mock.rule, 'X-Rate-Limit-Ip-State': mock.state };
 
+    // Signing in: everybody has the cookie, but only the one from the login page is a player's.
+    const isPlayer = /POESESSID=player/.test(request.headers.cookie);
+    if (isPlayer) limits['X-Rate-Limit-Rules'] = 'Ip,Account';
+    const page = (html, headers = {}) => {
+      response.writeHead(200, { 'Content-Type': 'text/html', ...headers });
+      response.end(html);
+    };
+    const redirect = (to, headers = {}) => {
+      response.writeHead(302, { Location: to, ...headers });
+      response.end();
+    };
+    if (url.pathname === '/login' && request.method === 'POST') return redirect('/account/view-profile', { 'Set-Cookie': ['POESESSID=player; Path=/; HttpOnly; SameSite=Lax', 'other=1; Path=/'] });
+    if (url.pathname === '/login') return page('<title>Mock login</title><form method="post"><input name="password" type="password"><button>Log in</button></form><a href="/">Home</a>', { 'Set-Cookie': 'POESESSID=visitor; Path=/; HttpOnly' });
+    if (url.pathname === '/my-account') return isPlayer ? page('<title>My account</title>') : redirect('/login');
+    if (url.pathname === '/' || url.pathname === '/account/view-profile') return page('<title>Mock site</title><a href="/login">Log in</a>');
+
     // What a browser gets that opens a search.
     if (url.pathname.startsWith('/trade2/search/poe2/')) {
-      response.writeHead(200, { 'Content-Type': 'text/html' });
-      return response.end(`<title>Mock trade site</title><h1>Mock trade site</h1><pre></pre><script>document.querySelector('pre').textContent = JSON.stringify(JSON.parse(new URLSearchParams(location.search).get('q')), null, 2)</script>`);
+      return page(`<title>Mock trade site</title><h1>Mock trade site</h1><pre></pre><script>document.querySelector('pre').textContent = JSON.stringify(JSON.parse(new URLSearchParams(location.search).get('q')), null, 2)</script>`);
     }
 
     if (url.pathname.startsWith('/api/trade2/search/poe2/') && request.method === 'POST') {
       const { query } = sent.body;
       const asked = query.stats.flatMap(({ filters }) => filters);
       const others = Object.values(query.filters).flatMap(({ filters }) => Object.keys(filters));
-      if (asked.length > mock.most || asked.length + others.length > mock.room || asked.some(({ id }) => mock.refuses(id))) {
+      if (asked.length > mock.most || asked.length + others.length > mock.room || asked.some(({ id }) => mock.refuses(id)) || (mock.wantsLogin && !isPlayer)) {
         return send(400, { error: { code: 2, message: 'Query is too complex. Please reduce the amount of filters used. Logging in will increase this limit.' } }, limits);
       }
       const isToday = query.filters.trade_filters?.filters.indexed?.option === '1day';

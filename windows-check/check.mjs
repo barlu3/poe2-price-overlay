@@ -37,7 +37,7 @@ function finish(problem) {
   process.exit(failed.length ? 1 : 0);
 }
 process.on('uncaughtException', finish); process.on('unhandledRejection', finish);
-setTimeout(() => finish(new Error('the time limit')), wine ? 280_000 : 560_000).unref();
+setTimeout(() => finish(new Error('the time limit')), wine ? 320_000 : 640_000).unref();
 async function until(what, test, ms = 15_000) {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(40)) { try { const v = await test(); if (v) return v; } catch {} }
   throw new Error(`timed out waiting for ${what}`);
@@ -327,6 +327,35 @@ await press('esc'); check('Esc goes back to the game', await mode('hidden') && a
 await reset(); await move(POINT.ring); await sleep(300); await tap('f8'); await says(['Cataclysm Turn']); await sleep(400); await tap('f8'); await soon(async () => (await ui()).mode === 'edit'); await sleep(300); await tap('ctrl+g'); check('Ctrl+G goes on to the table', await mode('table'), (await ui()).mode); await press('esc'); check('and from there back to the game', await mode('hidden') && await soon(gameHasFocus), await ask('front'));
 trade.limit = 60; await reset(); await move(POINT.gem); await sleep(300); await tap('f8'); check('an earlier answer needs no request', await says(['Herald of Thunder', '≈']), (await ui()).check); trade.limit = 0;
 mark(); await reset(); await move(POINT.unique); await sleep(300); mark(); await tap('ctrl+d'); await sleep(700); check('the old key belongs to the game again', (await ui()).mode === 'hidden' && received().includes('down 44 ctrl'), [(await ui()).mode, received()]);
+
+part('signing in to the trade site');
+const restart = async () => { kill(); await stop(game); await sleep(1500); await startApp(); game = await enterGame(); await mode('hidden', 6000); await sleep(600); };
+const account = () => page(() => [!document.querySelector('#settings').hidden, document.querySelector('#account-state').textContent, document.querySelector('#account-button').textContent].join('|'));
+const pressAccount = async () => { await reset(); await tap('ctrl+g'); await mode('table'); await sleep(400); if (!(await account()).startsWith('true')) await clickAt(await at('#settings-button')); await sleep(200); await clickAt(await at('#account-button')); };
+const saved = () => JSON.parse(fs.readFileSync(path.join(data, 'settings.json'), 'utf8')).isSignedIn;
+const cookieFiles = () => find(data, (f) => /Cookies/.test(f)).map((f) => fs.readFileSync(f, 'latin1')).join('');
+const loginWindow = async () => (await windows()).find((w) => w.title.endsWith('Sign in'));
+async function onLoginPage(expression) {
+  const target = await until('the login page', async () => (await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()).find((t) => t.url.startsWith(trade.url)));
+  const socket = new WebSocket(target.webSocketDebuggerUrl); await new Promise((resolve) => { socket.onopen = resolve; });
+  const answer = new Promise((resolve) => { socket.onmessage = ({ data: text }) => resolve(JSON.parse(text).result?.result?.value); });
+  socket.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true } })); const value = await answer; socket.close(); return value;
+}
+trade.wantsLogin = true; await restart(); await move(POINT.ring); await sleep(300); await tap('f8');
+check('a refused search says how to sign in', await says(['refuses even small searches', 'To sign in, open the settings']), (await ui()).check); await shot('18-refused');
+await pressAccount(); check('the button opens a window in front', await soon(async () => (await loginWindow()) && /Sign in$/.test(await ask('front')), 8000), [await ask('front'), await windows()]);
+check('with the login page', await soon(async () => (await onLoginPage('document.title')) === 'Mock login', 8000)); check('without access to the app', (await onLoginPage('[typeof bridge, typeof require, typeof process].join()')) === 'undefined,undefined,undefined'); await sleep(400); await shot('19-login');
+await onLoginPage("document.querySelector('input').value = 'hunter2'; setTimeout(() => document.querySelector('button').click()); 1");
+check('it closes by itself after signing in, and the settings say so', await soon(async () => (await account()) === 'true|Trade site: signed in|Sign out' && !(await loginWindow()), 8000) && saved() === true, [await account(), saved(), await windows()]); await sleep(400); await shot('20-signed-in');
+await press('esc'); await press('esc'); await mode('hidden'); await sleep(400); await move(POINT.ring); await sleep(300); await tap('f8'); check('then the same item gets its value right away', await says(['Cataclysm Turn', '≈']), (await ui()).check);
+const sent = () => trade.requests.at(-1).headers.cookie ?? ''; check('with a search that carries the login and nothing else', sent() === 'POESESSID=player', sent());
+await restart(); check('still signed in after a restart', saved() === true, saved()); await move(POINT.ring); await sleep(300); await tap('f8'); check('and searches still work', await says(['Cataclysm Turn', '≈']) && sent() === 'POESESSID=player', [(await ui()).check, sent()]);
+kill(); await sleep(1500); const onDisk = cookieFiles(); check('the cookie is on the disk, but encrypted', onDisk.includes('POESESSID') && (wine || !onDisk.includes('player')), [onDisk.length, onDisk.includes('POESESSID'), onDisk.includes('player')]);
+const everything = find(data, () => true).filter((f) => { try { return fs.readFileSync(f, 'latin1').includes('hunter2'); } catch { return false; } }); check('the password is nowhere', !everything.length, everything);
+await restart(); await pressAccount(); check('Sign out works', await soon(async () => (await account()).endsWith('|Trade site account|Sign in…') && saved() === false), [await account(), saved()]);
+await press('esc'); await press('esc'); await mode('hidden'); await sleep(300); await move(POINT.ring); await sleep(300); await tap('f8'); check('and searches go without it', await says(['refuses even small searches']) && !sent().includes('player'), [(await ui()).check, sent()]);
+kill(); await sleep(1500); check('no login is left on the disk', !/POESESSID.{0,80}player/s.test(cookieFiles())); say(`     visitor cookies: ${(cookieFiles().match(/POESESSID/g) ?? []).length}`);
+trade.wantsLogin = false; await restart();
 }
 
 if (ONLY !== 'new') {

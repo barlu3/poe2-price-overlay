@@ -41,6 +41,12 @@ test('the app only searches the trade site itself if the player said so', (t) =>
   assert.equal(new Settings(file).get('offersInPanel'), true);
 });
 
+test('nobody is signed in unless the app has done that', (t) => {
+  assert.equal(new Settings(tempFile(t)).get('isSignedIn'), false);
+  assert.equal(new Settings(tempFile(t, '{"isSignedIn":1}')).get('isSignedIn'), false);
+  assert.equal(new Settings(tempFile(t, '{"isSignedIn":true}')).get('isSignedIn'), true);
+});
+
 test('an unreadable file falls back to defaults', (t) => {
   for (const content of ['{oops', 'null', '']) assert.equal(new Settings(tempFile(t, content)).get('hotkey'), 'Ctrl+G');
 });

@@ -51,6 +51,7 @@ bridge.on('view', (next) => {
   }
   if (view.mode === 'table') openTable(view.item);
   render();
+  if (view.showsSettings) $('settings-button').click();
 });
 
 function openTable(item) {
@@ -137,6 +138,12 @@ function renderHeader() {
     $('hotkey-help').textContent = 'Click one to change it. They work while the game is focused.';
   }
   $('offers-in-panel').checked = settings.offersInPanel;
+  $('account').hidden = !settings.offersInPanel && !settings.isSignedIn;
+  $('account-state').textContent = settings.isSignedIn ? 'Trade site: signed in' : 'Trade site account';
+  $('account-button').textContent = settings.isSignedIn ? 'Sign out' : 'Sign in…';
+  $('account-help').textContent = settings.isSignedIn
+    ? 'The app’s searches run under your account. Signing out removes the login from this PC.'
+    : 'The site takes bigger searches from players who are signed in. This opens GGG’s own login page. The app doesn’t read your password and keeps only the login cookie, on this PC. Its searches then run under your account, so the risk above is higher.';
   $('version').textContent = `Version ${settings.version}. Not affiliated with or endorsed by Grinding Gear Games in any way.`;
 }
 
@@ -387,6 +394,7 @@ $('close').addEventListener('click', () => bridge.send('close'));
 $('quit').addEventListener('click', () => bridge.send('quit'));
 $('show-log').addEventListener('click', () => bridge.send('showLog'));
 $('offers-in-panel').addEventListener('change', ({ target }) => bridge.send('setOffersInPanel', target.checked));
+$('account-button').addEventListener('click', () => bridge.send(settings.isSignedIn ? 'signOut' : 'signIn'));
 
 document.addEventListener('keydown', (event) => {
   if (view.mode === 'edit' && event.key === 'Escape' && !releaseOffer()) bridge.send('close');

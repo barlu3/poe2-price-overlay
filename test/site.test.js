@@ -90,7 +90,11 @@ function answering(answer, options) {
 test('passes on what the site has to say', async () => {
   const unknown = answering({ error: { code: 2, message: 'Unknown item name' } }, { status: 400 });
   await assert.rejects(unknown.site.search(LEAGUE, { name: 'Nothing' }), (error) => error instanceof TradeError && /The trade site said: Unknown item name/.test(error.message));
-  assert.match(unknown.log.join(), /400 Unknown item name for .*Test%20League \{"name":"Nothing"\}/, 'with what it was asked');
+  assert.match(unknown.log.join(), /400 Unknown item name for .*Test%20League \(limits per \?\) \{"name":"Nothing"\}/, 'with what it was asked');
+  // Tells whether the site knew the player.
+  const known = answering({ error: { code: 2, message: 'Nope' } }, { status: 400, headers: { 'X-Rate-Limit-Rules': 'Ip,Account' } });
+  await assert.rejects(known.site.search(LEAGUE, {}));
+  assert.match(known.log.join(), /\(limits per Ip,Account\)/);
   await assert.rejects(answering(new Response('<html>', { status: 403 })).site.search(LEAGUE, {}), /refused the request \(403\)/);
   await assert.rejects(answering({ error: { code: 2, message: 'Query is too complex. Please reduce the amount of filters used.' } }, { status: 400 }).site.search(LEAGUE, {}), TooComplexError);
 });
