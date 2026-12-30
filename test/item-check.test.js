@@ -26,14 +26,23 @@ async function pass(ms) {
 
 const offer = (id) => ({ id: `offer ${id}`, page: `https://trade.example/offers/${id}` });
 
+// What the game looks like with this item's tooltip in it
+const looks = new Map();
+const picture = (what) => {
+  if (!looks.has(what)) looks.set(what, new Uint8Array(2000 * 1000 * 4).fill(what === 'black' ? 0 : 50 + 20 * looks.size));
+  return { width: 2000, height: 1000, data: looks.get(what) };
+};
+
 /**
- * The real ItemCheck between stand-ins. "under" is what the reader finds under the cursor. A panel stays
- * on the screen for as long as it "closesFor", and "spoiled" counts the pictures with one in them.
+ * The real ItemCheck between stand-ins. "under" is what the reader finds under the cursor, and "looks"
+ * is how that looks, if not as usual. A panel stays on the screen for as long as it "closesFor", and
+ * "spoiled" counts the pictures with one in them. "canStay" is whether it can be left out of them.
  */
-function setUp({ under = 'Mageblood', league = 'Test League', readsFor = 0, closesFor = 0, offersInPanel = true } = {}) {
-  const world = { under, readsFor, pictures: 0, spoiled: 0, shown: [], opened: [], log: [], hasLeft: false, isBlack: false };
+function setUp({ under = 'Mageblood', league = 'Test League', readsFor = 0, closesFor = 0, offersInPanel = true, canStay = false } = {}) {
+  const world = { under, looks: null, readsFor, pictures: 0, spoiled: 0, reads: 0, closed: 0, shown: [], opened: [], log: [], hasLeft: false, isBlack: false };
 
   let isOnScreen = false;
+  let isLeftOut = false;
   let gone = Promise.resolve();
   const close = async () => {
     if (closesFor) await sleep(closesFor);
@@ -42,6 +51,17 @@ function setUp({ under = 'Mageblood', league = 'Test League', readsFor = 0, clos
   const overlay = Object.assign(new EventEmitter(), {
     mode: 'hidden',
     hasLeft: () => world.hasLeft,
+    async clearFor(_cursor, take) {
+      if (overlay.mode !== 'check' || !canStay) {
+        await overlay.hide();
+        return take();
+      }
+      await sleep(3);
+      isLeftOut = true;
+      const taken = take();
+      isLeftOut = false;
+      return taken;
+    },
     showCheck(bounds, cursor, box, content) {
       overlay.mode = 'check';
       isOnScreen = true;
@@ -60,6 +80,7 @@ function setUp({ under = 'Mageblood', league = 'Test League', readsFor = 0, clos
       const { mode } = overlay;
       if (mode === 'hidden') return gone;
       overlay.mode = 'hidden';
+      world.closed++;
       if (['check', 'edit'].includes(mode)) overlay.emit('checkClosed');
       return (gone = close());
     },
@@ -70,13 +91,14 @@ function setUp({ under = 'Mageblood', league = 'Test League', readsFor = 0, clos
     toPicture: (point) => point,
     takePicture() {
       world.pictures++;
-      if (isOnScreen) world.spoiled++;
-      return { width: 2000, height: 1000, data: new Uint8Array(40_000).fill(world.isBlack ? 0 : 99) };
+      if (isOnScreen && !isLeftOut) world.spoiled++;
+      return picture(world.isBlack ? 'black' : (world.looks ?? world.under));
     },
   };
   const reader = {
     async read() {
       const { under: name } = world;
+      world.reads++;
       await sleep(world.readsFor);
       if (name === 'a crash') throw new Error('the reader broke');
       return name && { box: BOX, lines: [{ text: name, inFrame: true }] };
@@ -147,6 +169,87 @@ test('and also after a small move, if it is still the same item', async () => {
   await world.press(HERE);
   await world.press(BESIDE, 60);
   assert.deepEqual([world.opened.length, world.pictures, world.overlay.mode], [0, 2, 'edit']);
+});
+
+test('the panel stays on the screen between the two presses, however the hand moves', async () => {
+  const world = setUp({ canStay: true, readsFor: 30 });
+  await world.press(HERE, 50);
+  await world.press(BESIDE, 5);
+  assert.deepEqual([world.overlay.mode, world.closed, world.shown.length], ['edit', 0, 1]);
+  assert.deepEqual([world.pictures, world.spoiled, world.reads], [2, 0, 1], 'it looks the same, so there is no need to read it');
+  await world.press(THERE);
+  assert.deepEqual(world.opened, ['https://trade.example/Mageblood']);
+
+  // The same thing in the next slot has its tooltip somewhere else, or something moves behind it.
+  const moved = setUp({ canStay: true, readsFor: 30 });
+  await moved.press(HERE, 50);
+  moved.looks = 'Mageblood, a bit to the right';
+  await moved.press(BESIDE, 20);
+  assert.deepEqual([moved.overlay.mode, moved.closed], ['check', 0], 'still reading');
+  await pass(30);
+  assert.deepEqual([moved.overlay.mode, moved.closed, moved.shown.length, moved.reads], ['edit', 0, 1, 2]);
+});
+
+test('another item takes its place without the panel closing', async () => {
+  const world = setUp({ canStay: true, under: 'Slow', readsFor: 10 });
+  await world.press(HERE, 15);
+  world.under = 'Headhunter';
+  await world.press(BESIDE, 40);
+  assert.deepEqual(world.shown.map(({ item }) => item.name), ['Slow', 'Headhunter'], 'nothing more about the first one after that');
+  assert.deepEqual([world.overlay.mode, world.closed, world.spoiled], ['check', 0, 0]);
+  await world.press(BESIDE);
+  assert.equal(world.overlay.mode, 'edit');
+  world.itemCheck.visit('offer first');
+  assert.equal(world.opened.length, 1);
+});
+
+test('what is on its way for the panel still arrives while the next picture is read', async () => {
+  const world = setUp({ canStay: true, under: 'Slow', readsFor: 40 });
+  await world.press(HERE, 41);
+  world.looks = 'Slow, a bit to the right';
+  await world.press(BESIDE, 80);
+  assert.deepEqual([world.shown.length, world.shown.at(-1).wasAborted, world.overlay.mode], [2, false, 'edit']);
+});
+
+test('pressing twice on the next item opens it for changes', async () => {
+  const world = setUp({ canStay: true, readsFor: 30 });
+  await world.press(HERE, 50);
+  world.under = 'Headhunter';
+  await world.press(BESIDE, 10);
+  await world.press(BESIDE, 50);
+  assert.deepEqual([world.shown.at(-1).item.name, world.overlay.mode, world.pictures], ['Headhunter', 'edit', 2]);
+});
+
+test('back on the first item, the one in between is forgotten', async () => {
+  const world = setUp({ canStay: true, readsFor: 30 });
+  await world.press(HERE, 50);
+  world.under = 'Headhunter';
+  await world.press(BESIDE, 10);
+  await world.press(HERE, 50);
+  assert.deepEqual([world.shown.length, world.shown[0].item.name, world.overlay.mode], [1, 'Mageblood', 'edit']);
+});
+
+test('leaving the item while it is read again closes the panel for good', async () => {
+  const world = setUp({ canStay: true, readsFor: 30 });
+  await world.press(HERE, 50);
+  world.looks = 'something else';
+  await world.press(BESIDE, 10);
+  world.overlay.hide();
+  await pass(60);
+  assert.deepEqual([world.overlay.mode, world.shown.length], ['hidden', 1]);
+  await world.press(BESIDE, 60);
+  assert.deepEqual([world.overlay.mode, world.shown.length], ['check', 2], 'the next press works as usual');
+});
+
+test('an open panel changes to what went wrong with the next item, and back', async () => {
+  const world = setUp({ canStay: true });
+  await world.press(HERE);
+  world.under = null;
+  await world.press(BESIDE, 20);
+  assert.match(world.shown.at(-1).problem, /No item found here/);
+  world.under = 'Headhunter';
+  await world.press(BESIDE, 20);
+  assert.deepEqual([world.shown.at(-1).item.name, world.overlay.mode, world.closed], ['Headhunter', 'check', 0]);
 });
 
 test('what the player changed goes into the page and the search', async () => {
@@ -281,6 +384,11 @@ test('currency has no offers to open, so its panel just stays', async () => {
   await world.press(HERE);
   await world.press(HERE, 60);
   assert.deepEqual([world.opened.length, world.overlay.mode], [0, 'check']);
+
+  const staying = setUp({ under: 'Divine Orb', canStay: true });
+  await staying.press(HERE);
+  for (const at of [HERE, BESIDE]) await staying.press(at, 60);
+  assert.deepEqual([staying.shown.length, staying.closed, staying.overlay.mode], [1, 0, 'check']);
 });
 
 for (const [what, goOn, comeBack] of [

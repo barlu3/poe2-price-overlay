@@ -9,6 +9,7 @@
 //           reaching the game, where it could move the character or grab an item
 
 import { EventEmitter } from 'node:events';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { BrowserWindow, screen } from 'electron';
@@ -16,11 +17,17 @@ import { BrowserWindow, screen } from 'electron';
 const PRELOAD = fileURLToPath(new URL('../preload/preload.cjs', import.meta.url));
 const PAGE = fileURLToPath(new URL('../renderer/index.html', import.meta.url));
 
-// Card and check belong to the item under the cursor, so they go away once the cursor leaves.
+// Card and check belong to the item under the cursor, so they go away once the cursor leaves. This is
+// a bit less than the smallest items measure on a screen with 1080 lines. With more, the game draws
+// them bigger.
 const LEASH = 48;
+const LEASH_LINES = 1080;
 const LEASH_CHECK = 50;
-// A window that was just hidden stays on the screen until Windows draws the next frame.
+// A window that was just hidden stays on the screen until Windows draws the next frame. The same goes
+// for leaving it out of pictures.
 const TWO_FRAMES = 35;
+// Since Windows 10 version 2004, a window can stay on the screen and still be missing in pictures.
+const CAN_STAY = process.platform === 'win32' && Number(os.release().split('.')[2]) >= 19041;
 
 /**
  * Emits "focus" and "blur" with the window, "modifierUp" when Ctrl, Shift or Alt is released in
@@ -32,7 +39,9 @@ export class Overlay extends EventEmitter {
   cardItem = null;
 
   #leash;
+  #pictures = 0; // that are being taken without the check in them
   #view = { mode: 'hidden' };
+  #isSending = false;
   #gone = Promise.resolve();
 
   constructor() {
@@ -81,10 +90,40 @@ export class Overlay extends EventEmitter {
     this.window.webContents.send(channel, payload);
   }
 
-  /** Whether the cursor is no longer on the item that it was on at that point. */
-  hasLeft(point) {
+  /** Whether the cursor is no longer on the item that it was on at that point, in a game of that size. */
+  hasLeft(point, { height }) {
     const now = screen.getCursorScreenPoint();
-    return Math.hypot(now.x - point.x, now.y - point.y) > LEASH;
+    return Math.hypot(now.x - point.x, now.y - point.y) > LEASH * Math.max(1, height / LEASH_LINES);
+  }
+
+  /**
+   * Takes a picture of the screen without anything of this window in it. A check stays where the player
+   * sees it, if Windows can do that. It then belongs to the item at the cursor. All else closes.
+   * @param take  takes the picture. It is called once the way is clear, whatever has been opened or
+   *              closed until then
+   * @returns what take() does
+   */
+  async clearFor(cursor, take) {
+    if (this.mode !== 'check' || !this.#leaveOut()) {
+      await this.hide();
+      return take();
+    }
+    this.#stayNear(cursor);
+    this.#pictures++;
+    try {
+      await sleep(TWO_FRAMES);
+      return take();
+    } finally {
+      // Not for longer than that, or the player's own screenshots would lack the panel as well.
+      if (!--this.#pictures) this.window.setContentProtection(false);
+    }
+  }
+
+  /** @returns whether it worked */
+  #leaveOut() {
+    if (!CAN_STAY) return false;
+    this.window.setContentProtection(true);
+    return this.window.isContentProtected();
   }
 
   showCard(bounds, item, cursor) {
@@ -124,7 +163,8 @@ export class Overlay extends EventEmitter {
 
   /** Shows something beside the cursor, without taking anything away from the game. */
   #float(mode, bounds, cursor, content) {
-    this.#leaveItem();
+    const isUp = mode === 'check' && this.mode === 'check';
+    if (!isUp) this.#leaveItem();
     this.#place(bounds);
     this.mode = mode;
     this.#sendView({
@@ -134,11 +174,17 @@ export class Overlay extends EventEmitter {
       // Sent along because the page may hear about the window's new size only after this.
       area: { width: bounds.width, height: bounds.height },
     });
+    this.#stayNear(cursor);
+    if (isUp) return; // Only what it shows has changed.
     this.window.setIgnoreMouseEvents(true);
     this.window.showInactive();
     this.window.setAlwaysOnTop(true, 'screen-saver');
+  }
 
-    this.#leash = setInterval(() => this.hasLeft(cursor) && this.hide(), LEASH_CHECK);
+  /** Goes away as soon as the cursor leaves the item it is on. */
+  #stayNear(cursor) {
+    clearInterval(this.#leash);
+    this.#leash = setInterval(() => this.hasLeft(cursor, this.window.getBounds()) && this.hide(), LEASH_CHECK);
   }
 
   /**
@@ -186,7 +232,14 @@ export class Overlay extends EventEmitter {
 
   #sendView(view) {
     this.#view = view;
-    this.send('view', view);
+    if (this.#isSending) return;
+    this.#isSending = true;
+    // Only the last one of several at once. A quick second press shows the check and makes it the
+    // editor right away, and the page would draw both.
+    queueMicrotask(() => {
+      this.#isSending = false;
+      this.send('view', this.#view);
+    });
   }
 
   #place(bounds) {

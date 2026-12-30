@@ -361,6 +361,10 @@ editing it.
 person would. That happens on your PC, and the picture is never saved or sent anywhere. The trade site
 gets the item's name or properties as a search, but only if you open it or switched the estimates on.
 
+An open panel stays on your screen while the picture is taken, and Windows leaves it out of the
+picture. Screen recorders may miss it as well for that moment. Before Windows 10 version 2004, the
+panel closes for the picture instead.
+
 There is one picture per key press and none without. GGG's
 [rules for tools](https://www.pathofexile.com/developer/docs) demand that: "Reading from the screen
 or clipboard may only be performed once per manual key press." This is why the panel doesn't open by
@@ -434,7 +438,7 @@ and this keeps the page itself without any network access except for item icons.
    That text goes into the release.
 2. On the **Actions** tab, open **Publish a release** and click **Run workflow**, twice.
 
-GitHub then runs the tests, builds the installer and publishes both as a release, which takes about
+GitHub then runs the tests, builds the installer and publishes it with that text, which takes about
 five minutes. It refuses a version that is out already or that the changelog doesn't mention. The
 release can still be edited or deleted afterwards on the **Releases** page.
 
