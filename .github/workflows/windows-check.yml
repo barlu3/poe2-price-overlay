@@ -25,5 +25,5 @@ jobs:
         working-directory: windows-check
         run: |
           gcc -O2 game.c -o game.exe -lgdi32 -lgdiplus -mwindows
-          gcc -O2 hands.c -o hands.exe -lgdi32 -lgdiplus -ldwmapi -lshcore
+          gcc -O2 hands.c -o hands.exe -lgdi32 -lgdiplus -ldwmapi -lshcore -lwinmm
       - run: node windows-check/check.mjs dist/PoE2-Price-Overlay-Setup.exe
