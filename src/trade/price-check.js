@@ -20,7 +20,7 @@ import { canChooseBase, describeFilters, filtersOf, firstEdits } from './filters
 import { readItem, readOffered } from './item.js';
 import { Lexicon, namesIn } from './lexicon.js';
 import { pageFor } from './page.js';
-import { buildEdited, buildForOffer, buildSearch } from './search.js';
+import { buildEdited, buildForOffer, buildSearch, isWanted } from './search.js';
 import { PER_REQUEST, TooComplexError, TradeError } from './site.js';
 import { Tiers } from './tiers.js';
 import { compare, hasAll, isRolled, isWithin, rangesOf, rollsOf, traitOf, traitsOf, wordsOf } from './traits.js';
@@ -42,6 +42,13 @@ const REQUESTS = 2;
 const REQUESTS_TO_SORT = 5;
 // More traits than this are hard to find together, even when each is only nearly as good.
 const EASY = 3;
+// How long the app keeps to what the site found too complex. The site takes less from visitors who
+// aren't signed in, and less while it is busy, so that changes. Trying again costs up to five searches.
+const FORGET = 15 * 60_000;
+const NOTHING_REFUSED = { withTotals: Infinity, light: Infinity, bare: Infinity };
+// With only one of several traits that carry the price, the cheapest offers are far worse than the
+// item, and typically cost a fifth of what it is worth.
+const LEAST = 2;
 
 export class PriceCheck {
   #lexicon;
@@ -50,10 +57,10 @@ export class PriceCheck {
   #site;
   #base;
   #learnedFrom = null;
-  // How many traits the trade site takes in one search, and how many of its totals are too much for
-  // it, as far as is known. It takes more from players who are signed in.
-  #most = Infinity;
-  #tooManyTotals = Infinity;
+  // How much the trade site found too complex: that many of its totals, that many traits without
+  // totals, and that many in a bare search, see search.js.
+  #refused = NOTHING_REFUSED;
+  #forgetAt = 0;
 
   /**
    * @param names  the content of assets/names.json
@@ -61,7 +68,8 @@ export class PriceCheck {
    * @param site   a TradeSite
    * @param base   the trade site's address
    */
-  constructor({ names, tiers, site, base }) {
+  constructor({ names, tiers, site, base, now = Date.now }) {
+    this.now = now;
     this.#lexicon = new Lexicon(names);
     this.#tiers = new Tiers(tiers);
     this.#currencies = names.currencies;
@@ -113,6 +121,9 @@ export class PriceCheck {
    *   { looked, isAbout } if the site took only a simpler search, of how many offers the app found out
    *                      itself whether they match, and whether there are more, so that the total is
    *                      only a guess
+   *   { isPartial }      the site didn't even take all of the traits. The better matches are then among
+   *                      the offers that the app hasn't looked at. On made-up markets, half of the items
+   *                      were worth 1.6 times the value or more
    *   { closest }        if hardly any match, what those cost that come closest: { low, high, count }.
    *                      The price of the value is between() the two
    *   { demand, fresh }  what demandAt() says about that value, with "proof" like one of the "offers",
@@ -162,14 +173,14 @@ export class PriceCheck {
     if (!offersInPanel) return;
 
     try {
-      const search = (rung, options) => this.#search(item, rung, { league, signal, ...options });
+      const search = (rung, options) => this.#search(item, rung, how, { league, signal, ...options });
       const priceOf = (offers, total) => estimate(offers, total, (currency) => this.#worth(currency, dataset), kind === 'same');
-      const show = ({ rung, total, isAbout, looked, matches, cheap, closest: others }) => {
+      const show = ({ rung, total, isAbout, isPartial, looked, matches, cheap, closest: others }) => {
         const own = priceOf(matches, total);
         const closest = priceOf(others.slice(0, ENOUGH), ENOUGH);
         const price = own && closest ? between(own, closest) : own?.price;
-        const value = own && { ...own, price, count: cheap ?? own.count, isMost: total < ENOUGH && !closest, trust: how.trust(total) };
-        advance({ ...aim(rung), total, isAbout, looked, value, closest, demand: value && this.#demandFor(value, matches, dataset) });
+        const value = own && { ...own, price, count: cheap ?? own.count, isMost: total < ENOUGH && !closest && !isAbout, trust: isPartial ? 'low' : how.trust(total) };
+        advance({ ...aim(rung), total, isAbout, looked, value, closest, isPartial, demand: value && this.#demandFor(value, matches, dataset) });
       };
 
       // Up the ladder until there are a few dozen at most. If hardly any match, down it to those that
@@ -186,21 +197,23 @@ export class PriceCheck {
         const seen = await this.#look(found, item, how, { isLoose, signal });
         if (isLoose) best = together(best, seen);
         else if (!best || seen.total >= ENOUGH) best = seen;
+        if (seen.isPartial) break; // asking for less only finds more that are worse
         if (seen.total > PLENTY) [tooMany, at] = [at, Math.min(at + stepsFor(seen.total), tooFew - 1)];
         else if (isLoose || best === seen ? best.total + best.closest.length < ENOUGH : true) [tooFew, at] = [at, at - 1];
         else break;
       }
       show(best);
 
-      const { rung, total, matches, closest } = best;
-      const isAll = total <= SHOWN;
-      const recent = isAll || isShort ? null : await search(rung, { isExtra: true, isToday: true });
+      const { total, isAbout, matches, closest, form } = best;
+      const isAll = total <= SHOWN && !isAbout;
+      // If the site takes only so little, it won't take the age as well.
+      const recent = total <= SHOWN || isShort || form.isBare ? undefined : await this.#searchToday(item, best, { league, signal });
       const today = recent ? await this.#look(recent, item, how, { isBrief: true, signal }) : null;
       let [sample, offers] = isAll ? ['all', matches] : today?.matches.length ? ['today', today.matches] : ['cheapest', matches];
       if (closest.length) [sample, offers] = ['closest', [...matches, ...closest]];
       advance({
         isSearching: false,
-        isShort: isShort || (!isAll && !recent),
+        isShort: isShort || recent === null,
         fresh: isAll ? matches.filter(({ listedAt }) => Date.now() - listedAt < DAY).length : today?.isAbout ? undefined : today?.total,
         sample,
         offers: offers.slice(0, SHOWN).map((offer) => this.#describe(offer, dataset)),
@@ -236,8 +249,10 @@ export class PriceCheck {
     advance();
     try {
       const ticked = filters.filter((_, i) => edits.lines[i]?.isOn);
-      const result = await this.#ask(league, (isLight) => buildEdited(item, filters, edits, { isLight }), ticked, { signal });
-      const isLoose = result.isLight;
+      const result = await this.#ask(league, (form) => buildEdited(item, filters, edits, form), ticked, { signal });
+      const { isLight, isBare } = result.form;
+      const isLoose = isLight || isBare;
+      const isRight = isBare ? isWanted(item, { ...edits, isEdited: true }) : () => true;
       const wanted = ticked.filter(({ group }) => group !== 'item');
       const offers = [];
       let looked = 0;
@@ -245,7 +260,7 @@ export class PriceCheck {
         const more = await this.#read(result, item, how, { traits: wanted, part, signal });
         if (!more.length) break;
         looked += more.length;
-        offers.push(...(isLoose ? more.filter(({ read }) => this.#hasTotals(read, filters, edits)) : more));
+        offers.push(...(isLoose ? more.filter((offer) => isRight(offer) && this.#hasTotals(offer.read, filters, edits)) : more));
         advance({ total: result.total, isLoose, looked, found: this.#list(offers, item, how, { league, dataset }) });
       }
       const matching = isLoose ? offers.length : result.total;
@@ -280,45 +295,70 @@ export class PriceCheck {
   }
 
   /**
-   * Searches with the site's totals, or without them if it finds that too complex.
-   * @param build   makes the query, see "isLight" in search.js
-   * @param traits  what it asks for
-   * @returns what TradeSite.search() does, and "isLight" if it went without them
+   * Searches for as much as the site takes: first with its totals, then without them, and then with a
+   * bare search, see search.js.
+   * @param build   makes the query for { count, isLight, isBare }, with the first so many of the traits
+   * @param traits  what to ask for, the most important first
+   * @param least   how many of them there have to be. Without it, all, as the player chose them
+   * @returns what TradeSite.search() does, and "form" with what it was built for
+   * @throws TooComplexError if the site refuses all of these
    */
-  async #ask(league, build, traits, options) {
+  async #ask(league, build, traits, { least, ...options }) {
+    if (this.now() >= this.#forgetAt) this.#refused = NOTHING_REFUSED;
+    const all = traits.length;
+    const fewest = least ?? all;
     const totals = traits.filter(({ strongest }) => strongest).length;
-    const search = async (isLight) => {
-      const found = await this.#site.search(league, build(isLight), options);
-      return found && { ...found, isLight };
-    };
-    if (totals >= this.#tooManyTotals) return search(true);
-    try {
-      return await search(false);
-    } catch (error) {
-      if (!(error instanceof TooComplexError) || !totals) throw error;
+    const forms = [
+      ...(totals ? [{ kind: 'withTotals', size: totals, count: all, isLight: false, isBare: false }] : []),
+      { kind: 'light', size: all, count: all, isLight: totals > 0, isBare: false },
+      ...[...new Set([all, Math.max(Math.ceil(all / 2), fewest), fewest])].map((count) => ({ kind: 'bare', size: count, count, isLight: totals > 0, isBare: true })),
+    ];
+    const before = this.#refused;
+    for (const { kind, size, ...form } of forms) {
       // Every refused search counts towards the few that the site allows, and it will hardly change
-      // its mind.
-      this.#tooManyTotals = totals;
-      return search(true);
+      // its mind so soon.
+      if (size >= this.#refused[kind]) continue;
+      try {
+        const found = await this.#site.search(league, build(form), options);
+        if (this.#refused !== before) this.#site.log(`trade site: takes ${form.count} of ${all} modifiers${form.isBare ? ' and nothing else' : ''}, complexity ${found?.complexity}`);
+        return found && { ...found, form };
+      } catch (error) {
+        if (!(error instanceof TooComplexError)) throw error;
+        if (this.#refused === NOTHING_REFUSED) this.#forgetAt = this.now() + FORGET;
+        this.#refused = { ...this.#refused, [kind]: size };
+      }
     }
+    if (least === undefined && this.#refused.bare > 1) throw new TooComplexError(); // the player can ask for less
+    const minutes = Math.ceil((this.#forgetAt - this.now()) / 60_000);
+    throw new TooComplexError(`At the moment, the trade site refuses even small searches unless you are signed in, and this app never is. Your browser can still search if you are signed in there. The app asks again in ${minutes === 1 ? 'a minute' : `${minutes} minutes`} at the earliest.`);
   }
 
   /**
    * Searches for what a rung of the ladder asks for, or as much of it as the site allows.
-   * @returns what TradeSite.search() does, the rung, and in "unchecked" those of its traits that the
-   *          offers found may still lack
+   * @returns what #ask() does, the rung, and in "unchecked" those of its traits that the offers found
+   *          may still lack
    */
-  async #search(item, rung, { league, signal, isExtra, isToday }) {
-    const { traits, by } = rung;
-    for (;;) {
-      const asked = traits.slice(0, this.#most);
-      try {
-        const found = await this.#ask(league, (isLight) => buildSearch(item, { traits: asked, by, isToday, isLight }), asked, { signal, isExtra });
-        return found && { ...found, rung, unchecked: [...(found.isLight ? asked.filter(({ strongest }) => strongest) : []), ...traits.slice(asked.length)] };
-      } catch (error) {
-        if (!(error instanceof TooComplexError) || !asked.length) throw error;
-        this.#most = asked.length - 1;
-      }
+  async #search(item, rung, { kind }, { league, ...options }) {
+    const { traits } = rung;
+    // The cheapest of a unique are still that unique, but the cheapest rings say nothing about this one.
+    const least = kind === 'similar' ? Math.min(traits.length, LEAST) : 0;
+    const found = await this.#ask(league, (form) => buildRung(item, rung, form), traits, { least, ...options });
+    if (!found) return null;
+    const { count, isLight } = found.form;
+    return { ...found, rung, unchecked: traits.filter(({ strongest }, i) => i >= count || (isLight && strongest)) };
+  }
+
+  /**
+   * The same search as before, but only for offers of the last day.
+   * @returns what #search() does, null if there is no room for it, or undefined if the age makes the
+   *          search too complex
+   */
+  async #searchToday(item, { rung, form, unchecked }, { league, signal }) {
+    try {
+      const found = await this.#site.search(league, buildRung(item, rung, { ...form, isToday: true }), { signal, isExtra: true });
+      return found && { ...found, rung, form, unchecked };
+    } catch (error) {
+      if (!(error instanceof TooComplexError)) throw error;
     }
   }
 
@@ -339,38 +379,44 @@ export class PriceCheck {
    * What a search result says about the item.
    * @param isLoose  whether the search asked for less than a match has
    * @param isBrief  whether the ten cheapest will do
-   * @returns { rung, matches, total, closest, cheap, looked, isAbout }: offers that match, the cheapest
-   *          first, and how many there are. If these are only one or two, or none, "closest" has the
-   *          others, the closest first. "cheap" says how many count for the price, if that's more than
-   *          the app looked at. If it had to find out itself which ones match, "looked" says of how
-   *          many, and "isAbout" that there are more, so that the total is only a guess
+   * @returns { rung, form, unchecked, matches, total, closest, cheap, looked, isAbout, isPartial }:
+   *          offers that match, the cheapest first, and how many there are. If these are only one or
+   *          two, or none, "closest" has the others, the closest first. "cheap" says how many count for
+   *          the price, if that's more than the app looked at. If it had to find out itself which ones
+   *          match, "looked" says of how many, and "isAbout" that there are more, so that the total is
+   *          only a guess. The first three are those of the search, and "isPartial" is as in run()
    */
   async #look(found, item, how, { isLoose = false, isBrief = false, signal }) {
-    const { rung, unchecked } = found;
+    const { rung, form, unchecked } = found;
     const read = (part) => this.#read(found, item, how, { traits: rung.traits, part, signal });
-    if (!isLoose && !unchecked.length) {
+    if (!isLoose && !unchecked.length && !form.isBare) {
       const cheap = Math.min(howManyCheap(found.total, how.kind === 'same'), found.ids.length);
       // Ten each from the start, the middle and the end stand for all of them.
       const parts = isBrief || cheap <= PER_REQUEST ? [0] : [0, (cheap - 1) / 2, cheap - 1].map((at) => Math.floor(at / PER_REQUEST));
       const matches = [];
       for (const part of new Set(parts)) matches.push(...(await read(part)));
-      return { rung, matches, total: found.total, closest: [], cheap: cheap > matches.length ? cheap : undefined };
+      return { rung, form, unchecked, matches, total: found.total, closest: [], cheap: cheap > matches.length ? cheap : undefined };
     }
 
     const offers = [];
+    const isRight = form.isBare ? isWanted(item) : () => true;
+    let looked = 0;
     let seen = { matches: [], total: 0, isAbout: false };
     for (let part = 0; part < (isBrief ? 1 : isLoose ? REQUESTS : REQUESTS_TO_SORT); part++) {
       const more = await read(part);
       if (!more.length) break;
-      offers.push(...more);
+      looked += more.length;
+      offers.push(...more.filter(isRight));
       const matches = offers.filter((offer) => (isLoose ? offer.isMatch : how.has(offer.read, unchecked, rung.by)));
       const isAbout = !isLoose && found.total > (part + 1) * PER_REQUEST;
-      const total = isAbout ? Math.round((found.total * matches.length) / offers.length) : matches.length;
+      const total = isAbout ? Math.round((found.total * matches.length) / looked) : matches.length;
       seen = { matches, total, isAbout };
       if (matches.length >= Math.max(howManyCheap(total), ENOUGH)) break;
     }
-    const others = seen.total < ENOUGH ? offers.filter((offer) => !seen.matches.includes(offer)) : [];
-    return { rung, ...seen, closest: others.sort((a, b) => b.match - a.match), looked: offers.length };
+    // If the search left something out, the cheapest it finds aren't close to the item at all.
+    const isPartial = form.count < rung.traits.length && (seen.isAbout || isLoose);
+    const others = seen.total < ENOUGH && !isPartial ? offers.filter((offer) => !seen.matches.includes(offer)) : [];
+    return { rung, form, unchecked, isPartial, ...seen, closest: others.sort((a, b) => b.match - a.match), looked };
   }
 
   /**
@@ -493,6 +539,9 @@ export class PriceCheck {
     return (dataset && findItem(dataset.items, { name: this.#currencies[id] ?? id })?.price) ?? null;
   }
 }
+
+/** The query for a rung of the ladder, with "form" as in PriceCheck's #ask(). */
+const buildRung = (item, { traits, by }, { count, ...form }) => buildSearch(item, { traits: traits.slice(0, count), by, ...form });
 
 /** What a looser search adds if hardly any offer matches. */
 function together(before, { rung, matches, closest }) {

@@ -218,7 +218,7 @@ function outcome({ total, isLoose, looked, found, isSearching }) {
   if (!isLoose) return `${total.toLocaleString('en-US')} on sale ${total === 1 ? 'matches' : 'match'} your search`;
   const enough = found.length === 0 ? 'none has' : found.length === 1 ? 'one has' : `${found.length} have`;
   const rest = found.length || isSearching ? '' : ' “Open trade site” goes through all of them, if you are signed in there.';
-  return `The trade site found these totals too complex, so the app added them up itself. Of the ${looked} cheapest that came into question, ${enough} what you asked for.${rest}`;
+  return `The trade site found this search too complex, so the app went through the offers itself. Of the ${looked} cheapest that came into question, ${enough} what you asked for.${rest}`;
 }
 
 function renderSummary() {

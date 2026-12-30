@@ -35,6 +35,18 @@ test('reads what an offer is, whether the site sends its modifiers as text or as
   ]);
 });
 
+test('reads what kind of item an offer is', async (t) => {
+  const kinds = [{ rarity: 'Rare' }, { rarity: 'Unique' }, { frameType: 3 }, { corrupted: true, duplicated: true }, { mirrored: true, sanctified: true }];
+  const offers = () => [...kinds.map((item, i) => ({ amount: 1 + i, currency: 'exalted', minutes: 5, item })), { amount: 9, currency: 'exalted', minutes: 5, properties: { Level: '19 (Max)', '[Quality]': '+20%' } }];
+  const { site } = await setUp(t, { offers });
+  const read = await site.offers(await site.search(LEAGUE, QUERY));
+  assert.deepEqual(
+    read.slice(0, 5).map(({ isUnique, isCorrupted, isMirrored, isSanctified }) => [isUnique, isCorrupted, isMirrored, isSanctified]),
+    [[false, false, false, false], [true, false, false, false], [true, false, false, false], [false, true, true, false], [false, false, true, true]],
+  );
+  assert.deepEqual([read[5].gemLevel, read[5].quality, read[0].quality], [19, 20, null]);
+});
+
 test('gives ten offers at a time, the cheapest first', async (t) => {
   const { site } = await setUp(t, { offers: () => Array.from({ length: 23 }, (_, i) => ({ amount: 23 - i, currency: 'exalted', minutes: 1 })) });
   const found = await site.search(LEAGUE, QUERY);

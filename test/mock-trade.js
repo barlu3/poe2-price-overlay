@@ -13,17 +13,19 @@ export const textOf = new Map(Object.entries(stats).flatMap(([text, ids]) => ids
 
 /**
  * @param offers  (query) => [{ amount, currency, minutes, mods, tiers, stats, implicits, runes,
- *                properties, name, type, base, itemLevel, seller }], all but the first three optional.
+ *                properties, name, type, base, itemLevel, seller, item }], all but the first three optional.
  *                That's what a search finds, in any order. "mods" are lines such as "+20 to Strength",
  *                "tiers" those of the modifiers in each, such as ["P2", "P5"], "stats" their ids, and
- *                "properties" looks like { 'Evasion Rating': 254 }
+ *                "properties" looks like { 'Evasion Rating': 254 }, and "item" is anything else that the
+ *                site says about it, such as { corrupted: true }
  * @returns { url, requests, close, limit, rule, state, most }: set "limit" to refuse everything with
  *          that wait in seconds, "rule" and "state" to change the allowance and how much of it is
  *          said to be used (see allowance.js for what they mean), or "most" to refuse searches with
- *          more modifiers than that. "refuses" does the same by the id of a modifier
+ *          more modifiers than that. "refuses" does the same by the id of a modifier, and "room" by
+ *          the number of modifiers and all other filters together
  */
 export async function startMockTrade({ port = 0, offers = someOffers } = {}) {
-  const mock = { requests: [], limit: 0, rule: '100:10:60', state: '1:10:0', most: Infinity, refuses: () => false };
+  const mock = { requests: [], limit: 0, rule: '100:10:60', state: '1:10:0', most: Infinity, room: Infinity, refuses: () => false };
   const found = new Map();
   const listings = new Map();
 
@@ -49,10 +51,12 @@ export async function startMockTrade({ port = 0, offers = someOffers } = {}) {
 
     if (url.pathname.startsWith('/api/trade2/search/poe2/') && request.method === 'POST') {
       const { query } = sent.body;
-      if (query.stats.flatMap(({ filters }) => filters).length > mock.most || query.stats.some(({ filters }) => filters.some(({ id }) => mock.refuses(id)))) {
+      const asked = query.stats.flatMap(({ filters }) => filters);
+      const others = Object.values(query.filters).flatMap(({ filters }) => Object.keys(filters));
+      if (asked.length > mock.most || asked.length + others.length > mock.room || asked.some(({ id }) => mock.refuses(id))) {
         return send(400, { error: { code: 2, message: 'Query is too complex. Please reduce the amount of filters used. Logging in will increase this limit.' } }, limits);
       }
-      const isToday = query.filters.trade_filters.filters.indexed?.option === '1day';
+      const isToday = query.filters.trade_filters?.filters.indexed?.option === '1day';
       const worth = ({ amount, currency }) => amount * ({ divine: 300, chaos: 7 }[currency] ?? 1);
       const now = Date.now(); // the same for all, or offers of the same age would come in any order
       const entries = offers(query)
@@ -84,7 +88,7 @@ function idOf(offer, before) {
   return createHash('sha256').update(`${content}${copies}`).digest('hex').slice(0, 16);
 }
 
-function listing({ id, amount, currency, listedAt, mods = [], tiers = [], stats = [], implicits = [], runes = [], properties = {}, name = '', type = 'Mock', base = type, itemLevel = 82, seller = 'Seller' }) {
+function listing({ id, amount, currency, listedAt, mods = [], tiers = [], stats = [], implicits = [], runes = [], properties = {}, name = '', type = 'Mock', base = type, itemLevel = 82, seller = `Seller${id}`, item = {} }) {
   const sources = tiers.flatMap((some, line) => some.map((tier) => ({ tier, line })));
   const hashes = Object.groupBy(stats.map((stat) => [stat, null]), ([stat]) => stat.split('.')[0]);
   hashes.explicit?.forEach((entry, i) => (entry[1] = sources.flatMap(({ line }, at) => (line === i ? [at] : []))));
@@ -106,6 +110,7 @@ function listing({ id, amount, currency, listedAt, mods = [], tiers = [], stats 
       ...(implicits.length && { implicitMods: implicits.map(marked) }),
       ...(runes.length && { runeMods: runes.map(marked) }),
       extended: { hashes, mods: { explicit: sources } },
+      ...item,
     },
   };
 }
