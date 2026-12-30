@@ -13,16 +13,17 @@ The prices come from [poe2scout](https://poe2scout.com).
 
 ## Installing it
 
-1. Sign in to GitHub and open this repository's **Actions** tab.
-2. Click the newest **Build the Windows installer** run that has a green check mark.
-3. Under **Artifacts**, click `PoE2-Price-Overlay-Setup.exe`, then run the file you downloaded.
+1. Sign in to GitHub and open this repository's **Releases** page.
+2. Under **Assets** of the newest one, click `PoE2-Price-Overlay-Setup.exe`, then run the file you
+   downloaded.
 
 It installs for your Windows user only, needs no admin rights, and can be removed from Windows' list
 of installed apps. Windows will probably warn about an unknown publisher, because the program is not
 signed with a paid certificate. **More info**, then **Run anyway** continues.
 
-GitHub builds a new installer whenever the app changes, and keeps each one for 14 days. After that,
-open **Build the Windows installer** on the Actions tab and click **Run workflow** for a new one.
+GitHub also builds an installer whenever the app changes, and keeps each one for 14 days. To get one
+before it is released, open the **Actions** tab, click the newest **Build the Windows installer** run
+that has a green check mark, and then `PoE2-Price-Overlay-Setup.exe` under **Artifacts**.
 
 The app sits in the tray next to the clock. It does not start with Windows by itself.
 
@@ -405,7 +406,7 @@ src/renderer/  the page inside the overlay's window
 src/shared/    logic used on both sides
 assets/        among others the letter reader (reader.bin), all item names (names.json), and what each
                kind of item can roll (tiers.json)
-dev/           how those three were made
+dev/           how those three were made, and what a release says
 ```
 
 The reader finds the frame around the item's name, splits what is below it into lines, and reads each
@@ -426,6 +427,16 @@ which come with big patches, need a new `names.json` and `tiers.json`: see `dev/
 
 All requests are made by the main process. The two services don't allow them from other web pages,
 and this keeps the page itself without any network access except for item icons.
+
+### Publishing a release
+
+1. Raise the version in `package.json` and `package-lock.json`, and say in `CHANGELOG.md` what is new.
+   That text goes into the release.
+2. On the **Actions** tab, open **Publish a release** and click **Run workflow**, twice.
+
+GitHub then runs the tests, builds the installer and publishes both as a release, which takes about
+five minutes. It refuses a version that is out already or that the changelog doesn't mention. The
+release can still be edited or deleted afterwards on the **Releases** page.
 
 ## Credits
 

@@ -1,0 +1,63 @@
+# Publishes the version in package.json as a release, with the installer attached. It only runs when
+# somebody clicks "Run workflow" on the Actions tab. See "Publishing a release" in the README.
+name: Publish a release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: release
+
+jobs:
+  # Before the build, which takes a few minutes
+  check:
+    name: Check the version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      notes: ${{ steps.check.outputs.notes }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          stop() { echo "::error::$1"; exit 1; }
+          [ "$GITHUB_REF" = refs/heads/main ] || stop "Releases are made from the main branch."
+          version=$(node -p 'require("./package.json").version')
+          if gh release view "v$version" > /dev/null 2>&1; then
+            stop "Version $version has been released already. Raise it in package.json first."
+          fi
+          notes=$(node "$PWD/dev/release/notes.js" "$version") || stop "CHANGELOG.md says nothing about version $version."
+          [ -n "$notes" ] || stop "The notes for version $version are empty."
+          end=$(uuidgen)
+          { echo "tag=v$version"; echo "notes<<$end"; echo "$notes"; echo "$end"; } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    uses: ./.github/workflows/build.yml
+    with:
+      days: 1 # The release keeps it from then on.
+
+  publish:
+    name: Publish it
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # only here, where nothing from npm runs
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: PoE2-Price-Overlay-Setup.exe
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.check.outputs.tag }}
+          NOTES: ${{ needs.check.outputs.notes }}
+        run: |
+          gh release create "$TAG" PoE2-Price-Overlay-Setup.exe --target "$GITHUB_SHA" \
+            --title "PoE2 Price Overlay ${TAG#v}" --notes "$NOTES" | tee -a "$GITHUB_STEP_SUMMARY"
