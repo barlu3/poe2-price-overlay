@@ -154,10 +154,14 @@ export function asEstimated(check, dataset, reference) {
 
 /** Which offers the value comes from. */
 function groundsOf(check, dataset, reference) {
-  const { kind, isEdited, total, isAbout, closest, value } = check;
+  const { kind, isEdited, total, isAbout, isPartial, looked, closest, value } = check;
   const { count, isMost, trust } = value;
   const range = rangeOf(value, dataset, reference);
   const certainty = isEdited || isMost || (kind === 'same' && trust === 'high') ? '' : CERTAINTY[trust];
+  if (isAbout && total < 3) {
+    const fit = kind === 'rolls' ? `${count === 1 ? 'has' : 'have'} every roll as good` : `${count === 1 ? 'matches' : 'match'} yours`;
+    return `${certainty}Of the ${looked} cheapest that came into question, only ${count === 1 ? 'one' : count} ${fit}, for ${range}.${closest ? othersOf(closest, 'next ', dataset, reference) : ''}`;
+  }
   if (!isEdited && (isMost || closest)) {
     const which = { same: ['is on sale', 'are on sale'], rolls: ['on sale has every roll as good', 'on sale have every roll as good'], similar: ['on sale matches yours', 'on sale match yours'] }[kind];
     const matches = total === 1 ? `Only one ${which[0]}` : `Only ${total} ${which[1]}`;
@@ -167,7 +171,8 @@ function groundsOf(check, dataset, reference) {
   const cheapest = count === 1 ? 'The cheapest' : `The ${count} cheapest`;
   if (isEdited || kind === 'same') return `${certainty}${cheapest} ${costs}.`;
   const like = kind === 'rolls' ? 'with every roll as good' : 'that match';
-  return `${certainty}${count === total ? `The ${total}` : `${cheapest} of ${isAbout ? 'about ' : ''}${total.toLocaleString('en-US')}`} ${like} ${costs}.`;
+  const doubt = isPartial ? ' The trade site took only a part of the search, so yours is probably worth more.' : '';
+  return `${certainty}${count === total ? `The ${total}` : `${cheapest} of ${isAbout ? 'about ' : ''}${total.toLocaleString('en-US')}`} ${like} ${costs}.${doubt}`;
 }
 
 /** What to say if nothing on sale matches. A price made from other offers would only look like one. */
@@ -176,7 +181,11 @@ function withoutMatch(check, dataset, reference) {
   const isLoosest = by === 'any' || (kind === 'similar' && by === 'wide');
   if (!closest && isLoosest) return [note(kind === 'similar' ? 'Nobody is selling anything similar right now.' : 'Nobody is selling this right now.')];
   const grounds = `${isAbout ? `None of the ${looked} cheapest that came into question` : 'None on sale'} has ${kind === 'rolls' ? 'every roll as good' : 'at least 90% of everything that counts'}.`;
-  return [h('div', { class: 'value' }, 'No match'), note(grounds, closest && `${othersOf(closest, '', dataset, reference)} That’s only a rough guide.`)];
+  return [
+    h('div', { class: 'value' }, 'No match'),
+    note(grounds, closest && `${othersOf(closest, '', dataset, reference)} That’s only a rough guide.`),
+    isAbout && note('The trade site took only a simpler search. Your browser can go through all of them if you are signed in there.'),
+  ];
 }
 
 /** What those cost that don't match, but come close. */
@@ -195,12 +204,12 @@ function rangeOf({ low, high }, dataset, reference) {
 }
 
 /** Where each roll of a unique is between the worst and the best. */
-function rolls({ traits, value, closest }, one, dataset, reference) {
+function rolls({ traits, total }, one, dataset, reference) {
   const rows = traits.map(({ words, place }) => [h('span', {}, words), when(percent(place)), h('meter', { value: place })]);
   const overall = rows.length > 1 ? `: ${percent(average(traits.map(({ place }) => place)))}` : '';
   return [
     listOf(`How well it rolled${overall}`, rows, 'rolls'),
-    (value || closest) && one && note('With any rolls from ', priceTag(one.price, pickUnit(one.price, dataset.refs, reference))),
+    total !== undefined && one && note('With any rolls from ', priceTag(one.price, pickUnit(one.price, dataset.refs, reference))),
   ];
 }
 

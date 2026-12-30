@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readItem } from '../src/trade/item.js';
 import { Lexicon } from '../src/trade/lexicon.js';
-import { buildForOffer, buildSearch } from '../src/trade/search.js';
+import { buildForOffer, buildSearch, isWanted } from '../src/trade/search.js';
 import { traitsOf } from '../src/trade/traits.js';
 import * as items from './items.js';
 import { textOf } from './mock-trade.js';
@@ -40,6 +40,15 @@ test('asks for a gem of at least this level and quality, corrupted or not', () =
   assert.equal(query.type, 'Herald of Thunder');
   assert.deepEqual(query.filters.misc_filters.filters, { gem_level: { min: 12 } });
   assert.deepEqual(query.filters.type_filters.filters, { quality: { min: 20 } });
+});
+
+test('asks for hardly more than its name if the site refuses more, and checks the rest itself', () => {
+  const gem = read(items.gem);
+  const query = buildSearch(gem, { isBare: true });
+  assert.deepEqual([query.type, query.filters], ['Herald of Thunder', { misc_filters: { filters: { gem_level: { min: 12 } } } }]);
+  const fits = isWanted(gem);
+  const offers = [{ quality: 20, account: 'A' }, { quality: 23, account: 'A' }, { quality: null, account: 'B' }, { quality: 20, account: 'B' }, { quality: 20 }, { quality: 20 }];
+  assert.deepEqual(offers.map(fits), [true, false, false, true, true, true], 'one of each seller, as far as they have a name');
 });
 
 test('asks for a waystone of the same tier and rarity', () => {

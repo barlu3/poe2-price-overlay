@@ -24,7 +24,11 @@ const PATIENCE = 11_000;
 export class TradeError extends Error {}
 
 /** The search asks for too much at once. The site doesn't say how much it allows, and it varies. */
-export class TooComplexError extends TradeError {}
+export class TooComplexError extends TradeError {
+  constructor(message = 'The trade site finds this search too complex. Try fewer filters, or search in your browser if you are signed in there.') {
+    super(message);
+  }
+}
 
 export class TradeSite {
   #searches;
@@ -47,12 +51,12 @@ export class TradeSite {
   search(league, query, { signal, isExtra = false } = {}) {
     return this.#cached(JSON.stringify([league, query]), async () => {
       if (isExtra && !(await this.#makeRoom(this.#searches, { signal, isExtra }))) return null;
-      const { id, result, total } = await this.#send(this.#searches, `/api/trade2/search/${REALM}/${encodeURIComponent(league)}`, {
+      const { id, result, total, complexity } = await this.#send(this.#searches, `/api/trade2/search/${REALM}/${encodeURIComponent(league)}`, {
         body: { query, sort: { price: 'asc' } },
         signal,
       });
       if (!Array.isArray(result) || !(total >= 0)) throw this.#unreadable({ id, result, total });
-      return { id, ids: result, total };
+      return { id, ids: result, total, complexity };
     });
   }
 
@@ -128,7 +132,7 @@ export class TradeSite {
     const reason = answer?.error?.message;
     this.log(`trade site: ${response.status} ${reason ?? 'without a reason'} for ${address} ${body ? JSON.stringify(body.query) : ''}`);
     if (response.status === 429) throw busy(Math.max(allowance.waitFor(), 1000));
-    if (/too complex/i.test(reason)) throw new TooComplexError('The trade site finds this search too complex. It may still work in your browser, if you are signed in there.');
+    if (/too complex/i.test(reason)) throw new TooComplexError();
     throw new TradeError(reason ? `The trade site said: ${reason}` : `The trade site refused the request (${response.status}).`);
   }
 
@@ -143,10 +147,12 @@ const busy = (wait) => new TradeError(`The trade site allows no more searches fo
 // The kinds of modifiers that differ between two copies of an item, as the site calls them. Those of
 // relics have a kind of their own, after the Sanctum in which they are used.
 const ROLLED = ['explicit', 'fractured', 'desecrated', 'crafted', 'sanctum'];
+// The number of the frame that uniques have. It is there even where the site leaves out the rarity.
+const UNIQUE = 3;
 
 /**
  * @returns { id, amount, currency, listedAt, account, seller, name, type, base, itemLevel, gemLevel,
- *            isCorrupted, properties: ["Evasion Rating: 637"],
+ *            quality, isUnique, isCorrupted, isMirrored, isSanctified, properties: ["Evasion Rating: 637"],
  *            mods: [{ text: "+80 to maximum Life", source, tiers: [3] }], stats: ["explicit.stat_3299347043"] }
  *   account  "Name#1234", where the number only tells apart people with the same name ("seller")
  *   type     "Flaming Ruby Ring of the Lynx" for a magic item, where "base" is just "Ruby Ring"
@@ -165,6 +171,7 @@ function readOffer({ id, listing: { price, indexed, account }, item }) {
       }),
     );
   const properties = (item.properties ?? []).filter(({ values }) => values?.length).map(({ name, values }) => `${withoutLinks(name)}: ${values.map(([value]) => value).join(', ')}`);
+  const numberIn = (pattern) => Number(properties.map((text) => text.match(pattern)?.[1]).find(Boolean)) || null;
   return {
     id,
     amount: price.amount,
@@ -176,8 +183,13 @@ function readOffer({ id, listing: { price, indexed, account }, item }) {
     type: withoutLinks(item.typeLine ?? item.baseType ?? ''),
     base: withoutLinks(item.baseType ?? item.typeLine ?? ''),
     itemLevel: item.ilvl > 0 ? item.ilvl : null,
-    gemLevel: Number(properties.map((text) => text.match(/^Level: (\d+)/)?.[1]).find(Boolean)) || null,
+    gemLevel: numberIn(/^Level: (\d+)/),
+    quality: numberIn(/^Quality.*: \+?(\d+)%/),
+    isUnique: item.rarity ? item.rarity.toLowerCase() === 'unique' : item.frameType === UNIQUE,
     isCorrupted: Boolean(item.corrupted),
+    // The site has used both names for copies.
+    isMirrored: Boolean(item.mirrored ?? item.duplicated),
+    isSanctified: Boolean(item.sanctified),
     properties,
     stats: ROLLED.flatMap((kind) => item.extended?.hashes?.[kind] ?? []).map(([stat]) => stat),
     mods: [

@@ -153,8 +153,9 @@ green. It says nothing about what only the offer has. A ring with 24% rarity and
 no replacement for one with 96% resistances, although somebody else may pay more for it.
 
 If the trade site in your browser calls a search too complex, sign in there. It allows bigger
-searches then. When that happens to the panel, which is never signed in, the app adds up the totals
-itself. It goes through up to 50 of the cheapest offers and shows those that have what you asked for.
+searches then. When that happens to the panel, which is never signed in, the app asks for less and
+checks the rest itself. It goes through up to 50 of the cheapest offers and shows those that have what
+you asked for.
 
 ### Going to a seller's hideout
 
@@ -269,9 +270,26 @@ your browser. A look-up takes one to four of them, which is enough for about ten
 minutes. The app keeps count, leaves out the less important searches when they run low, and says so if
 you have to wait. Looking at the same item again within five minutes costs nothing.
 
-The site may call a search with totals such as "total Elemental Resistance" too complex. The app then
-asks for less until you close it, and works out itself which of the offers match. It looks at up to 50
-of them, so it can only say about how many there are.
+#### When the site finds a search too complex
+
+The site limits how much a search may ask for. The limit is lower for visitors who aren't signed in,
+like this app, and it moves. On 30 December 2026, price checkers suddenly
+[could hardly search at all](https://github.com/Hsiung-Shao/exile-appraiser/issues/248), while the
+site still worked for players who were signed in.
+
+The app then asks for less, step by step:
+
+1. without totals such as "total Elemental Resistance"
+2. only for the kind of item and its modifiers
+3. only for the more important half of the modifiers, but at least two
+4. for a unique, only for its name
+
+It checks everything else itself in up to 50 of the cheapest offers. So it can only say about how many
+match, and for a rare item with half of its modifiers the value is often too low: on made-up markets,
+half of these items were worth at least 1.6 times as much. The panel says so. If the site refuses even
+that, there is no value, and pressing **Ctrl+D** two more times opens the search in your browser.
+
+The app keeps to what the site accepted for 15 minutes and then tries the full search again.
 
 ### Currency (Ctrl+G)
 

@@ -30,7 +30,9 @@ const DATASET = {
 async function setUp(t, options) {
   const mock = await startMockTrade(options);
   t.after(() => mock.close());
-  const check = new PriceCheck({ names: items.names, tiers: items.tiers, site: new TradeSite({ fetch, base: mock.url }), base: mock.url });
+  const clock = { now: 0 };
+  const log = [];
+  const check = new PriceCheck({ names: items.names, tiers: items.tiers, site: new TradeSite({ fetch, base: mock.url, log: (line) => log.push(line) }), base: mock.url, now: () => clock.now });
   const run = async (lines, { dataset = DATASET, offersInPanel = true, signal } = {}) => {
     const steps = [];
     await check.run(check.identify(lines, dataset), { league: LEAGUE, dataset, offersInPanel, signal, onStep: (step) => steps.push(step) });
@@ -52,9 +54,9 @@ async function setUp(t, options) {
     asked('/search/').map(({ body: { query } }) => ({
       ...Object.fromEntries(query.stats.flatMap(({ filters }) => filters).map(({ id, value }) => [textOf.get(id), value.min])),
       ...query.filters.equipment_filters?.filters,
-      ...(query.filters.trade_filters.filters.indexed && { isToday: true }),
+      ...(query.filters.trade_filters?.filters.indexed && { isToday: true }),
     }));
-  return { mock, run, edited, asked, searches };
+  return { mock, run, edited, asked, searches, clock, log };
 }
 
 /** The search in the address of a page. */
@@ -190,28 +192,86 @@ test('without the site’s totals, the app finds out itself which offers match',
   assert.deepEqual(all.filters.map(({ id }) => textOf.get(id)), ['#% total Elemental Resistance', '+# total maximum Life'], 'the browser may get them, as the player can sign in there');
 });
 
-test('asks for less if a search is too complex for the site, and remembers that', async (t) => {
-  // Every other offer lacks the life that the site couldn't be asked for.
-  const { mock, run, searches } = await setUp(t, { offers: () => repeat(12, (i) => ({ ...like(1, 10 + i), ...(i % 2 && { mods: ['+90% to Cold Resistance'] }) })) });
-  mock.most = 1;
+/** What else a search asks for. */
+const othersIn = ({ body: { query } }) => Object.values(query.filters).flatMap(({ filters }) => Object.keys(filters));
+
+test('leaves out all that it can check itself if the site refuses more', async (t) => {
+  const odd = [{ corrupted: true }, { duplicated: true }, { sanctified: true }, { rarity: 'Unique' }].map((item, i) => like(1, 1 + i, { item }));
+  const market = [...odd, like(1, 10, { seller: 'Mira' }), like(1, 11, { seller: 'Mira' }), like(1, 12), like(0.7, 13), like(1, 14), like(1, 15)];
+  const { mock, run, asked, searches, log } = await setUp(t, { offers: () => market });
+  mock.room = 3;
   const last = (await run(RING)).at(-1);
   assert.deepEqual(searches().map((search) => Object.keys(search)), [
     ['#% total Elemental Resistance', '+# total maximum Life'],
     ['#% to Fire Resistance', '# to maximum Life'],
-    ['#% total Elemental Resistance'],
+    ['#% to Fire Resistance', '# to maximum Life'],
   ]);
-  assert.deepEqual([last.problem, last.basis, last.total, last.value.price], [undefined, { by: 'near', count: 2 }, 6, 10]);
-  // Every refused search counts towards the few that the site allows.
-  await run(ring('+100 to maximum life', '+80% to cold resistance', '+30% to chaos resistance'));
-  assert.deepEqual(searches().slice(3).map((search) => Object.keys(search).length), [1]);
+  assert.deepEqual(asked('/search/').map(othersIn), [...Array(2).fill(['collapse', 'corrupted', 'mirrored', 'sanctified', 'category', 'rarity']), ['category']]);
+  assert.deepEqual([last.problem, last.isShort, last.total, last.isAbout, last.isPartial], [undefined, false, 4, false, false]);
+  assert.deepEqual(last.offers.map(({ amount }) => amount), [10, 12, 14, 15], 'one of each seller, and none that are of another kind');
+  assert.match(log.at(-1), /takes 2 of 2 modifiers and nothing else, complexity 5/);
 });
 
-test('says so if the site finds even the smallest search too complex', async (t) => {
-  const { mock, run } = await setUp(t);
-  mock.most = -1;
+test('then leaves out the less important modifiers', async (t) => {
+  const mods = ['+90 to maximum Life', '+40% to Cold Resistance'];
+  const all = [...mods, '+30% to Chaos Resistance', '+150 to maximum Mana', '20% increased Rarity of Items found'];
+  // Every fifth has everything, and those that come first have only a part of it.
+  const { mock, run, asked } = await setUp(t, { offers: () => repeat(60, (i) => ({ amount: 1 + i, currency: 'exalted', minutes: 60, mods: i % 5 === 4 ? all : [...mods, '+30% to Chaos Resistance'] })) });
+  mock.room = 3;
+  const last = (await run(ring(...all.map((text) => text.toLowerCase())))).at(-1);
+  const sizes = asked('/search/').map(({ body }) => body.query.stats[0].filters.length);
+  assert.deepEqual(sizes, [4, 4, 4, 2], 'half as many');
+  assert.deepEqual([last.isPartial, last.isAbout, last.value.trust, last.closest], [true, true, 'low', null], 'those that are close to it haven’t even been seen');
+  assert.deepEqual([last.value.low, last.total, last.looked, last.sample], [5, 12, 20, 'cheapest']);
+});
+
+test('doesn’t claim to have seen all if there are more than it looked at', async (t) => {
+  const { mock, run } = await setUp(t, { offers: () => repeat(80, (i) => like(i === 20 ? 1 : 0.7, 1 + i)) });
+  mock.room = 3;
   const last = (await run(RING)).at(-1);
-  assert.match(last.problem, /too complex/);
-  assert.deepEqual([last.isSearching, last.value], [false, undefined]);
+  assert.deepEqual([last.total, last.isAbout, last.looked, last.value.isMost], [2, true, 50, false], 'one of fifty, so about two of eighty');
+  assert.deepEqual([last.fresh, last.sample, last.value.count], [undefined, 'closest', 1]);
+});
+
+test('keeps to what the site refused, but not for long', async (t) => {
+  const { mock, run, asked, clock } = await setUp(t);
+  const count = async (lines) => {
+    const before = asked('/search/').length;
+    const last = (await run(lines)).at(-1);
+    return [asked('/search/').length - before, last.problem];
+  };
+  mock.room = 1;
+  const [refused, problem] = await count(RING);
+  assert.equal(refused, 3);
+  assert.match(problem, /refuses even small searches unless you are signed in, and this app never is.* asks again in 15 minutes at the earliest\.$/);
+  // Every refused search counts towards the few that the site allows.
+  clock.now += 14.5 * 60_000;
+  const [again, same] = await count(ring('+100 to maximum life', '+80% to cold resistance', '+30% to chaos resistance'));
+  assert.equal(again, 0);
+  assert.match(same, /in a minute at/);
+  mock.room = Infinity;
+  clock.now += 60_000;
+  const [, nothing] = await count(RING);
+  assert.equal(nothing, undefined);
+  assert.equal(othersIn(asked('/search/').at(-1)).length > 1, true, 'with everything again');
+});
+
+test('for a unique, its name will do', async (t) => {
+  const rolled = (amount, mana, item) => ({ amount, currency: 'exalted', minutes: 60, mods: [`+${mana} to maximum Mana`, '18% increased Rarity of Items found'], item: { rarity: 'Unique', ...item } });
+  const { mock, run, asked } = await setUp(t, { offers: () => [rolled(1, 80), ...repeat(9, (i) => rolled(2 + i, i < 5 ? 51 : 85, { corrupted: true }))] });
+  mock.room = 0;
+  const last = (await run(items.uniqueHelmet)).at(-1);
+  const { query } = asked('/search/').at(-1).body;
+  assert.deepEqual([query.name, query.type, query.stats, query.filters], ["Atziri's Disdain", 'Gold Circlet', [{ type: 'and', filters: [] }], {}]);
+  assert.deepEqual([last.problem, last.total, last.value.low], [undefined, 4, 7], 'it has to be corrupted and to have rolled as well');
+});
+
+test('an answer doesn’t get lost if only the newest offers are too much for the site', async (t) => {
+  const { mock, run, searches } = await setUp(t, { offers: () => repeat(12, (i) => like(1, 10 + i)) });
+  mock.room = 8;
+  const last = (await run(RING)).at(-1);
+  assert.deepEqual(searches().map(({ isToday }) => isToday), [undefined, true]);
+  assert.deepEqual([last.problem, last.total, last.value.price, last.sample, last.isShort, last.fresh], [undefined, 12, 11, 'cheapest', false, undefined]);
 });
 
 test('looks more closely when there is plenty to choose from', async (t) => {
@@ -605,7 +665,8 @@ test('searches for what the player ticked and typed', async (t) => {
   const last = steps.at(-1);
   assert.deepEqual([last.isEdited, last.isSearching, last.total, last.found.length], [true, false, 23, 20]);
   const [offer] = last.found;
-  assert.deepEqual([offer.inBase, offer.seller, offer.type, offer.level], [600, 'Seller', 'Mock', 82]);
+  assert.deepEqual([offer.inBase, offer.type, offer.level], [600, 'Mock', 82]);
+  assert.match(offer.seller, /^Seller/);
   assert.deepEqual(offer.mods.find(({ text }) => /Cold/.test(text)), { text: '30% to Cold Resistance', tiers: [], mine: [42], difference: -12 });
   assert.ok(offer.missing.includes('+36 to maximum Life'));
 });
@@ -666,10 +727,24 @@ test('then it adds up itself what the offers have in total', async (t) => {
   assert.deepEqual([none.total, none.looked, none.found], [40, 40, []]);
 });
 
+test('checks itself what the player ticked if the site refuses more than the modifiers', async (t) => {
+  const market = [like(1, 1, { item: { corrupted: true } }), like(1, 2, { item: { rarity: 'Unique' } }), like(0.95, 3), like(0.7, 4), like(1, 5)];
+  const { edited, mock, asked } = await setUp(t, { offers: () => market });
+  mock.room = 3;
+  const totals = (corrupted) => (edits, filters) => {
+    edits.lines.forEach((line, i) => (line.isOn = /total/.test(filters[i].words) && line.min > 1));
+    edits.corrupted = corrupted;
+  };
+  const found = async (corrupted) => (await edited(RING, totals(corrupted))).steps.at(-1).found.map(({ amount }) => amount);
+  assert.deepEqual(await found('no'), [3, 5]);
+  assert.deepEqual(othersIn(asked('/search/').at(-1)), ['category']);
+  assert.deepEqual([await found('yes'), await found('any')], [[1], [1, 3, 5]]);
+});
+
 test('says why the player’s own search failed', async (t) => {
   const { edited, mock } = await setUp(t);
   mock.most = 0;
   const { steps } = await edited(items.uniqueHelmet, () => {});
   assert.deepEqual([steps.at(-1).isSearching, steps.at(-1).found], [false, []]);
-  assert.match(steps.at(-1).problem, /too complex/);
+  assert.match(steps.at(-1).problem, /too complex\. Try fewer filters/);
 });

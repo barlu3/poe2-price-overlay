@@ -15,15 +15,17 @@ import { isRolled } from './traits.js';
  *                 of work for the site, and it refuses searches that are too much. Instead, this
  *                 asks for the one modifier that adds the most to each. That finds worse items as
  *                 well, so the offers have to be compared afterwards
+ * @param isBare   whether to leave out all but the kind of item and the traits, because the site
+ *                 refuses anything more. What is left out is up to isWanted() then
  * @returns the query for the trade site
  */
-export function buildSearch(item, { traits = [], by = 'close', isToday = false, isLight = false } = {}) {
+export function buildSearch(item, { traits = [], by = 'close', isToday = false, isLight = false, isBare = false } = {}) {
   const parts = traits.map((trait) => {
     const part = (isLight && trait.strongest) || trait;
     const least = part.limits[by];
     return { ...part, limit: least !== undefined && { [part.isWorse ? 'max' : 'min']: least } };
   });
-  return assemble(item, parts, { listed: isToday ? 'day' : 'any' });
+  return assemble(item, parts, { listed: isToday ? 'day' : 'any', isBare });
 }
 
 /**
@@ -31,8 +33,9 @@ export function buildSearch(item, { traits = [], by = 'close', isToday = false, 
  * @param filters  from filtersOf()
  * @param edits    as from firstEdits()
  * @param isLight  as above. The limits shrink by as much as the total is above the single modifier
+ * @param isBare   as above
  */
-export function buildEdited(item, filters, { lines, ...choices }, { isLight = false } = {}) {
+export function buildEdited(item, filters, { lines, ...choices }, { isLight = false, isBare = false } = {}) {
   const parts = filters.flatMap((filter, i) => {
     const { isOn, min, max } = lines[i] ?? {};
     if (!isOn) return [];
@@ -45,7 +48,7 @@ export function buildEdited(item, filters, { lines, ...choices }, { isLight = fa
     );
     return { ...(isLight && strongest ? strongest : filter), limit: Object.keys(limit).length > 0 && limit };
   });
-  return assemble(item, parts, { ...choices, isEdited: true });
+  return assemble(item, parts, { ...choices, isEdited: true, isBare });
 }
 
 /**
@@ -76,14 +79,16 @@ const LISTED = { day: '1day', days: '3days', week: '1week' };
  * @param choices  what firstEdits() lists beside its lines. "isEdited" says that the parts have all
  *                 that is wanted of level and quality, and "seller" is an account to look at only
  */
-function assemble(item, parts, { listed = 'any', seller, ...choices }) {
-  // One offer per seller, or a single one with a dozen copies would decide the price.
-  const from = seller ? { account: { input: seller } } : { collapse: { option: 'true' } };
-  const filters = { trade_filters: { filters: { ...from, ...(LISTED[listed] && { indexed: { option: LISTED[listed] } }) } } };
+function assemble(item, parts, { listed = 'any', seller, isBare = false, ...choices }) {
+  const filters = {};
   const set = (group, name, value) => {
     filters[`${group}_filters`] ??= { filters: {} };
     filters[`${group}_filters`].filters[name] = value;
   };
+  // One offer per seller, or a single one with a dozen copies would decide the price.
+  if (seller) set('trade', 'account', { input: seller });
+  else if (!isBare) set('trade', 'collapse', { option: 'true' });
+  if (LISTED[listed]) set('trade', 'indexed', { option: LISTED[listed] });
   const all = { type: 'and', filters: [] };
   // For modifiers with several ids. An item has only one of them, so all of these can share a group.
   // That matters, because the site refuses three such groups to visitors who aren't signed in.
@@ -102,29 +107,29 @@ function assemble(item, parts, { listed = 'any', seller, ...choices }) {
   }
   // "securable" are the offers that can be bought at once, without the seller being there.
   const query = { status: { option: 'securable' }, stats: either.filters.length ? [all, either] : [all], filters };
-  describe(item, query, set, { ...choices, isSingle: Boolean(seller) });
+  describe(item, query, set, { ...choices, isSingle: Boolean(seller), isBare });
   return query;
 }
 
 /** Whether to ask for corrupted offers: "yes", "no" or "any". Nobody knows how the site files sanctified items. */
 export const corruptionOf = ({ corrupted, sanctified }) => (sanctified ? 'any' : corrupted ? 'yes' : 'no');
 
-/** What kind of item it is, apart from its modifiers. */
-function describe(item, query, set, { isExactBase = false, corrupted = corruptionOf(item), isEdited = false, isSingle }) {
+/** What kind of item it is, apart from its modifiers. What isn't "bare" here is up to isWanted() if it has to go. */
+function describe(item, query, set, { isExactBase = false, corrupted = corruptionOf(item), isEdited = false, isSingle, isBare }) {
   const { rarity, category, properties } = item;
   if (rarity === 'gem') {
     query.type = item.type;
     if (isEdited) return;
     if (properties.level) set('misc', 'gem_level', { min: properties.level });
-    if (properties.quality) set('type', 'quality', { min: properties.quality });
+    if (properties.quality && !isBare) set('type', 'quality', { min: properties.quality });
     return;
   }
 
-  if (corrupted !== 'any') set('misc', 'corrupted', { option: String(corrupted === 'yes') });
+  if (corrupted !== 'any' && !isBare) set('misc', 'corrupted', { option: String(corrupted === 'yes') });
   if (item.unidentified) set('misc', 'identified', { option: 'false' });
   // Copies and sanctified items can't be changed any more, which gives them prices of their own.
   // Exiled Exchange 2 leaves them out in the same way.
-  if (category && rarity !== 'unique' && !isSingle) {
+  if (category && rarity !== 'unique' && !isSingle && !isBare) {
     if (!item.mirrored) set('misc', 'mirrored', { option: 'false' });
     if (!item.sanctified && !item.corrupted) set('misc', 'sanctified', { option: 'false' });
   }
@@ -136,11 +141,32 @@ function describe(item, query, set, { isExactBase = false, corrupted = corruptio
   } else if (isRolled(item)) {
     if (category.startsWith('map') || (isExactBase && item.type)) query.type = item.type;
     else set('type', 'category', { option: category });
-    set('type', 'rarity', { option: 'nonunique' });
+    if (!isBare) set('type', 'rarity', { option: 'nonunique' });
   } else {
     query.type = item.type;
     if (category) set('type', 'rarity', { option: rarity });
     // The level decides which modifiers a plain base can still get.
     if (!isEdited && rarity === 'normal' && properties.itemLevel >= 75) set('type', 'ilvl', { min: properties.itemLevel });
   }
+}
+
+/**
+ * Which offers of a bare search are of the kind that a full one asks for. Only the first of each
+ * seller is, so they have to come cheapest first.
+ * @returns a function for one offer after the other, from TradeSite.offers()
+ */
+export function isWanted(item, { corrupted = corruptionOf(item), isEdited = false } = {}) {
+  const { rarity, category, properties, mirrored, sanctified } = item;
+  const sellers = new Set();
+  const isAlike = (offer) => {
+    if (rarity === 'gem') return isEdited || !properties.quality || offer.quality >= properties.quality;
+    if (corrupted !== 'any' && offer.isCorrupted !== (corrupted === 'yes')) return false;
+    if (!category || rarity === 'unique') return true;
+    return !offer.isUnique && (mirrored || !offer.isMirrored) && (sanctified || item.corrupted || !offer.isSanctified);
+  };
+  return (offer) => {
+    if (!isAlike(offer) || (offer.account && sellers.has(offer.account))) return false;
+    sellers.add(offer.account);
+    return true;
+  };
 }
