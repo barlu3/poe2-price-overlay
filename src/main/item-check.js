@@ -3,8 +3,10 @@
 //   picture of the window -> text of the item's tooltip -> prices and a search -> panel
 //
 // A second press over the same item keeps the panel open, so that the player can change the search in
-// it. A third one opens that search on the trade site, in the player's browser. A button beside each
-// offer does the same with only that offer, to get to its seller from there.
+// it. If the cursor has moved a little, only another picture can tell whether it is the same item. The
+// panel stays on the screen meanwhile, or it would seem to close and open again. A third press opens
+// that search on the trade site, in the player's browser. A button beside each offer does the same
+// with only that offer, to get to its seller from there.
 //
 // One picture per key press and never one by itself. GGG's rules for tools demand that: "Reading
 // from the screen or clipboard may only be performed once per manual key press."
@@ -12,6 +14,7 @@
 
 import { EventEmitter } from 'node:events';
 import { isDeepStrictEqual } from 'node:util';
+import { cutOut, isStillThere } from './patch.js';
 
 // A hand resting on the mouse moves it a little. The smallest slots in the game, those of a quad
 // tab, are more than 20 pixels wide.
@@ -22,8 +25,9 @@ const STILL = 6;
  * browser should show.
  */
 export class ItemCheck extends EventEmitter {
-  #controller = null;
-  #latest = null; // { number, cursor, item, league, dataset, content, edits, isPressedAgain }
+  // Two look-ups: { number, cursor, controller, patch, item, league, dataset, content, edits, isPressedAgain }
+  #shown = null; // the one in the panel
+  #pending = null; // the one after it, which has nothing to show yet
   #count = 0;
 
   /**
@@ -37,7 +41,10 @@ export class ItemCheck extends EventEmitter {
     super();
     Object.assign(this, { game, overlay, reader, prices, check, settings, log });
     // The player moved on, so whatever is still on its way isn't needed any more.
-    overlay.on('checkClosed', () => this.#controller?.abort());
+    overlay.on('checkClosed', () => {
+      for (const one of [this.#shown, this.#pending]) one?.controller.abort();
+      this.#shown = this.#pending = null;
+    });
   }
 
   /** Starts the reader ahead of time, so the first item doesn't have to wait for it. */
@@ -47,50 +54,57 @@ export class ItemCheck extends EventEmitter {
 
   /** @param cursor  where it is on the screen */
   press(cursor) {
-    const latest = this.#latest;
-    if (this.overlay.mode === 'edit') return this.open(latest.edits);
-    const isOpen = this.overlay.mode === 'check';
-    const isStill = latest && Math.hypot(cursor.x - latest.cursor.x, cursor.y - latest.cursor.y) <= STILL;
-    if (isStill && !latest.content) latest.isPressedAgain = true; // still being read
-    else if (isStill && isOpen && latest.content.page) this.#edit();
-    else this.#lookUp(cursor, isOpen ? latest.item : null);
+    const isAt = (one) => one && Math.hypot(cursor.x - one.cursor.x, cursor.y - one.cursor.y) <= STILL;
+    if (this.overlay.mode === 'edit') return this.open(this.#shown.edits);
+    if (isAt(this.#pending)) this.#pending.isPressedAgain = true;
+    else if (this.overlay.mode === 'check' && isAt(this.#shown) && this.#shown.content.page) this.#edit();
+    else this.#lookUp(cursor);
   }
 
-  /** @param shown  the item in the panel. If it turns out to be the same, this is a second press */
-  async #lookUp(cursor, shown) {
-    // Whatever the overlay shows would be in the picture, and may cover the tooltip. So would a panel
-    // that has only just been closed, because the player moved on to the next item.
-    const gone = this.overlay.hide();
-    this.#controller?.abort();
-    this.#controller = new AbortController();
-    const { signal } = this.#controller;
-    const latest = { cursor, number: ++this.#count, item: null, league: null, dataset: null, content: null, edits: null, isPressedAgain: false };
-    this.#latest = latest;
+  async #lookUp(cursor) {
+    const before = this.#shown;
+    const next = { cursor, number: ++this.#count, controller: new AbortController(), patch: null, item: null, league: null, dataset: null, content: null, edits: null, isPressedAgain: false };
+    const { signal } = next.controller;
+    let mode;
     // The player may go on to something else at any time, and then this isn't needed any more.
     const isOver = () => {
-      if (signal.aborted) return true;
-      if (this.overlay.mode === 'hidden' && this.game.hasFocus && !this.overlay.hasLeft(cursor)) return false;
-      this.#latest = null; // or the next press here would only count as the second one
+      if (!signal.aborted && this.overlay.mode === mode && this.game.hasFocus && !this.overlay.hasLeft(cursor, this.game.bounds)) return false;
+      next.controller.abort();
+      if (this.#pending === next) this.#pending = null; // or the next press here would only count as the second one
       return true;
     };
-    await gone;
-    if (isOver()) return;
 
     const { bounds } = this.game;
     let box = null;
     const show = (content) => {
       if (signal.aborted) return;
-      if (latest.content) this.overlay.updateCheck(content);
-      else this.overlay.showCheck(bounds, cursor, box, content);
-      latest.content = content;
+      if (next.content) this.overlay.updateCheck(content);
+      else {
+        this.#shown?.controller.abort();
+        this.#shown = next;
+        this.#pending = null;
+        this.overlay.showCheck(bounds, cursor, box, content);
+      }
+      next.content = content;
     };
 
     try {
-      const picture = this.game.takePicture();
+      // Whatever the overlay shows would be in the picture, and may cover the tooltip. So would a panel
+      // that has only just been closed, because the player moved on to the next item.
+      const onItsWay = this.overlay.clearFor(cursor, () => {
+        mode = this.overlay.mode === 'check' ? 'check' : 'hidden';
+        return isOver() ? null : this.game.takePicture();
+      });
+      this.#pending?.controller.abort();
+      this.#pending = next; // only now, as this one must go on if the panel had to be closed for it
+      const picture = await onItsWay;
+      if (!picture) return;
       if (isBlack(picture)) {
         this.log('the picture of the game is black');
         return show({ problem: 'The game can’t be seen from outside. Set its display mode to “Windowed Fullscreen” in the graphics options.' });
       }
+      // Reading takes a moment, but seeing that nothing has changed doesn't.
+      if (isStillThere(picture, before?.patch) && this.#goOnWith(before, cursor)) return;
       const at = this.game.toPicture(cursor);
       const tooltip = await this.reader.read(picture, at, this.prices.dataset);
       if (isOver()) return;
@@ -102,6 +116,7 @@ export class ItemCheck extends EventEmitter {
       }
       const scale = bounds.width / picture.width;
       box = Object.fromEntries(Object.entries(tooltip.box).map(([name, value]) => [name, value * scale]));
+      next.patch = cutOut(picture, tooltip.box);
 
       const { dataset } = this.prices;
       const item = this.check.identify(tooltip.lines, dataset);
@@ -113,11 +128,13 @@ export class ItemCheck extends EventEmitter {
 
       const league = dataset?.league.value ?? this.settings.get('league');
       if (!league) return show({ item, problem: 'The league isn’t known yet. Try again in a moment.' });
-      Object.assign(latest, { item, league, dataset });
+      Object.assign(next, { item, league, dataset });
+      const isSame = isDeepStrictEqual(item, before?.item);
+      if (isSame && this.#goOnWith(before, cursor)) return;
       const offersInPanel = this.settings.get('offersInPanel');
       const onStep = (step) => {
-        const isSecond = !latest.content && (latest.isPressedAgain || isDeepStrictEqual(item, shown));
-        show({ item, league, number: latest.number, ...step });
+        const isSecond = !next.content && (next.isPressedAgain || isSame);
+        show({ item, league, number: next.number, ...step });
         if (isSecond && step.page) this.#edit();
       };
       await this.check.run(item, { league, dataset, offersInPanel, signal, onStep });
@@ -128,29 +145,44 @@ export class ItemCheck extends EventEmitter {
     }
   }
 
+  /**
+   * Makes a press on the item in the panel the second one, if the panel is still there and complete.
+   * @returns whether it was
+   */
+  #goOnWith(shown, cursor) {
+    if (shown !== this.#shown || !(shown.content.page || shown.content.traded)) return false;
+    this.#pending.controller.abort();
+    this.#pending = null;
+    shown.cursor = cursor;
+    if (shown.content.page) this.#edit(); // what the exchange sells has no search
+    return true;
+  }
+
   #edit() {
+    this.#pending?.controller.abort();
+    this.#pending = null;
     this.overlay.showEditor();
     this.emit('edit');
   }
 
   /** The player changed something in the panel. */
   change(edits) {
-    if (this.overlay.mode === 'edit') this.#latest.edits = edits;
+    if (this.overlay.mode === 'edit') this.#shown.edits = edits;
   }
 
   /** Searches for what the player put together, instead of anything that is still going on. */
   async search(edits) {
     if (this.overlay.mode !== 'edit' || !this.settings.get('offersInPanel')) return;
-    const latest = this.#latest;
-    const { item, league, dataset } = latest;
+    const shown = this.#shown;
+    const { item, league, dataset } = shown;
     this.change(edits);
-    this.#controller.abort();
-    this.#controller = new AbortController();
-    const { signal } = this.#controller;
+    shown.controller.abort();
+    shown.controller = new AbortController();
+    const { signal } = shown.controller;
     const show = (more) => {
       if (signal.aborted) return;
-      latest.content = { ...latest.content, ...more };
-      this.overlay.updateCheck(latest.content);
+      shown.content = { ...shown.content, ...more };
+      this.overlay.updateCheck(shown.content);
     };
     try {
       await this.check.searchEdited(item, edits, { league, dataset, signal, onStep: show });
@@ -164,7 +196,7 @@ export class ItemCheck extends EventEmitter {
   /** @param edits  what the player put together, or null for the app's own search */
   open(edits) {
     if (this.overlay.mode !== 'edit') return;
-    const { item, content, ...where } = this.#latest;
+    const { item, content, ...where } = this.#shown;
     this.#open(edits ? this.check.pageFor(item, edits, where) : content.page);
   }
 
@@ -174,13 +206,13 @@ export class ItemCheck extends EventEmitter {
    */
   visit(id) {
     if (this.overlay.mode !== 'edit') return;
-    const offer = this.#latest.content.found?.find((one) => one.id === id);
+    const offer = this.#shown.content.found?.find((one) => one.id === id);
     if (offer?.page) this.#open(offer.page);
   }
 
   #open(page) {
-    this.#controller.abort();
-    this.#latest = null;
+    this.#shown.controller.abort();
+    this.#shown = null;
     this.overlay.showOpening();
     this.emit('open', page);
   }

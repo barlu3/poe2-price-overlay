@@ -4,6 +4,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
 const MINUTE = 60_000;
@@ -23,10 +24,10 @@ export const textOf = new Map(Object.entries(stats).flatMap(([text, ids]) => ids
  *          said to be used (see allowance.js for what they mean), or "most" to refuse searches with
  *          more modifiers than that. "refuses" does the same by the id of a modifier, and "room" by
  *          the number of modifiers and all other filters together. With "wantsLogin", it refuses all
- *          searches from visitors
+ *          searches from visitors. Each answer takes "wait" milliseconds
  */
 export async function startMockTrade({ port = 0, offers = someOffers } = {}) {
-  const mock = { requests: [], limit: 0, rule: '100:10:60', state: '1:10:0', most: Infinity, room: Infinity, refuses: () => false, wantsLogin: false };
+  const mock = { requests: [], limit: 0, rule: '100:10:60', state: '1:10:0', most: Infinity, room: Infinity, refuses: () => false, wantsLogin: false, wait: 0 };
   const found = new Map();
   const listings = new Map();
 
@@ -36,6 +37,8 @@ export async function startMockTrade({ port = 0, offers = someOffers } = {}) {
     const url = new URL(request.url, 'http://mock');
     const sent = { method: request.method, path: url.pathname, query: url.searchParams, headers: request.headers, body: request.headers['content-type'] === 'application/json' ? JSON.parse(body) : null };
     mock.requests.push(sent);
+
+    if (mock.wait) await sleep(mock.wait);
 
     const send = (status, answer, headers = {}) => {
       response.writeHead(status, { 'Content-Type': 'application/json', ...headers });

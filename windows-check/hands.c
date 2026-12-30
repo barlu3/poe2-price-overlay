@@ -52,6 +52,20 @@ static BOOL CALLBACK list(HWND w, LPARAM l) {
   printf("%s|%d,%d,%d,%d%s%s\t", t, (int)r.left, (int)r.top, (int)(r.right - r.left), (int)(r.bottom - r.top), ex & WS_EX_TOPMOST ? "|topmost" : "", ex & WS_EX_TRANSPARENT ? "|click-through" : "");
   return TRUE;
 }
+// Films a part of the screen in the background, every second pixel. Only frames that differ from the last one are kept.
+static struct { int x, y, w, h; volatile int on; int count, looks; double at[200], gap; unsigned *frame[200]; HANDLE thread; } film;
+static double seconds(void) { FILETIME t; GetSystemTimePreciseAsFileTime(&t); return ((((ULONGLONG)t.dwHighDateTime << 32) | t.dwLowDateTime) / 10000.0) - 11644473600000.0; }
+static DWORD WINAPI filming(void *unused) {
+  (void)unused; int w = film.w, h = film.h; HDC screen = GetDC(NULL), dc = CreateCompatibleDC(screen); BITMAPINFO info = { .bmiHeader = { sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB } };
+  unsigned *bits; HBITMAP b = CreateDIBSection(screen, &info, DIB_RGB_COLORS, (void **)&bits, NULL, 0); SelectObject(dc, b); size_t n = (size_t)(w / 2) * (h / 2); unsigned *now = malloc(n * 4); double last = seconds();
+  while (film.on && film.count < 200) {
+    BitBlt(dc, 0, 0, w, h, screen, film.x, film.y, SRCCOPY | CAPTUREBLT); GdiFlush(); double at = seconds(); if (at - last > film.gap) film.gap = at - last; last = at; film.looks++;
+    for (int y = 0; y < h / 2; y++) for (int x = 0; x < w / 2; x++) now[y * (w / 2) + x] = bits[y * 2 * w + x * 2] & 0xffffff;
+    if (!film.count || memcmp(now, film.frame[film.count - 1], n * 4)) { film.at[film.count] = at; film.frame[film.count] = malloc(n * 4); memcpy(film.frame[film.count++], now, n * 4); }
+    Sleep(1);
+  }
+  free(now); DeleteDC(dc); DeleteObject(b); ReleaseDC(NULL, screen); return 0;
+}
 int main(void) {
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   ULONG_PTR token; GpStart start = { 1, NULL, FALSE, FALSE }; GdiplusStartup(&token, &start, NULL);
@@ -63,6 +77,17 @@ int main(void) {
     else if (!strcmp(word, "up")) key(a, 1);
     else if (!strcmp(word, "move")) mouse(a, b, 0);
     else if (!strcmp(word, "click")) { mouse(0, 0, MOUSEEVENTF_LEFTDOWN); Sleep(40); mouse(0, 0, MOUSEEVENTF_LEFTUP); }
+    else if (!strcmp(word, "film")) { timeBeginPeriod(1); film.x = a; film.y = b; film.w = c; film.h = d; film.on = 1; film.count = film.looks = 0; film.gap = 0; film.thread = CreateThread(NULL, 0, filming, NULL, 0, NULL); }
+    else if (!strcmp(word, "cut")) { // saves the frames as <path>-<number>.jpg and tells when each came
+      film.on = 0; WaitForSingleObject(film.thread, INFINITE); int w = film.w / 2, h = film.h / 2; printf("%d %.0f", film.looks, film.gap);
+      for (int i = 0; i < film.count; i++) {
+        int dark = 0; for (int k = 0; k < w * h; k++) { unsigned v = film.frame[i][k]; dark += (v >> 16) < 18 && ((v >> 8) & 255) < 18 && (v & 255) < 18; }
+        BITMAPINFO info = { .bmiHeader = { sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB } }; HDC screen = GetDC(NULL); HBITMAP bm = CreateDIBitmap(screen, &info.bmiHeader, CBM_INIT, film.frame[i], &info, DIB_RGB_COLORS); ReleaseDC(NULL, screen);
+        char name[700]; sprintf(name, "%s-%03d.jpg", rest, i); WCHAR path[700]; MultiByteToWideChar(CP_UTF8, 0, name, -1, path, 700); void *image = NULL;
+        if (!GdipCreateBitmapFromHBITMAP(bm, NULL, &image)) { GdipSaveImageToFile(image, path, &JPEG, NULL); GdipDisposeImage(image); } DeleteObject(bm); free(film.frame[i]);
+        printf(" %.1f/%.3f", film.at[i], (double)dark / (w * h));
+      }
+    }
     else if (!strcmp(word, "front")) { char t[600]; title(GetForegroundWindow(), t, sizeof t); printf("%s", t); }
     else if (!strcmp(word, "windows")) EnumWindows(list, 0); // topmost first
     else if (!strcmp(word, "fill")) printf("%.3f", fill(a, b, c, d, red, green, blue));
