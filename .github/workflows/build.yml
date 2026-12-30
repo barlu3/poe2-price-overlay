@@ -8,12 +8,17 @@ on:
     # Only what ends up in the installer, so that other changes don't use up build minutes.
     paths: [src/**, assets/**, package*.json, .github/workflows/build.yml]
   workflow_dispatch:
+  workflow_call: # by release.yml
+    inputs:
+      days:
+        description: How long GitHub keeps the installer
+        type: number
 
 permissions:
   contents: read
 
 concurrency:
-  group: build-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }} # The name is that of release.yml if that one calls.
   cancel-in-progress: true
 
 jobs:
@@ -35,4 +40,4 @@ jobs:
           archive: false # offer the .exe itself instead of a zip around it
           if-no-files-found: error
           # A private repository on GitHub's free plan has room for about five installers.
-          retention-days: 14
+          retention-days: ${{ inputs.days || 14 }}

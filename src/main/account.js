@@ -77,7 +77,7 @@ export class Account extends EventEmitter {
     window.setMenu(null);
     // The player should always see whose page they are typing a password into.
     window.on('page-title-updated', (event) => event.preventDefault());
-    webContents.on('did-navigate', (_event, url) => window.setTitle(`${new URL(url).host} – Sign in`));
+    webContents.on('did-navigate', (_event, url) => window.setTitle(`${new URL(url).host || 'No connection'} – Sign in`));
 
     // Other sites have to work as well, as GGG lets players sign in with Steam and others.
     const isAllowed = (url) => url.startsWith('https://') || url.startsWith(`${this.base}/`);

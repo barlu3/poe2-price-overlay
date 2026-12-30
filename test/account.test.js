@@ -196,6 +196,8 @@ test('says so if the login page can’t be reached', () => {
   fail(-105, 'ERR_NAME_NOT_RESOLVED', `${SITE}/login`, true);
   assert.match(log.join(), /can't open the login page: ERR_NAME_NOT_RESOLVED/);
   assert.match(decodeURIComponent(windows[0].webContents.url), /can’t be reached/);
+  windows[0].webContents.emit('did-navigate', {}, windows[0].webContents.url);
+  assert.equal(windows[0].title, 'No connection – Sign in');
 });
 
 test('signing out leaves nothing behind', async () => {
