@@ -41,6 +41,7 @@ export class Overlay extends EventEmitter {
   #leash;
   #pictures = 0; // that are being taken without the check in them
   #view = { mode: 'hidden' };
+  #isSending = false;
   #gone = Promise.resolve();
 
   constructor() {
@@ -231,7 +232,14 @@ export class Overlay extends EventEmitter {
 
   #sendView(view) {
     this.#view = view;
-    this.send('view', view);
+    if (this.#isSending) return;
+    this.#isSending = true;
+    // Only the last one of several at once. A quick second press shows the check and makes it the
+    // editor right away, and the page would draw both.
+    queueMicrotask(() => {
+      this.#isSending = false;
+      this.send('view', this.#view);
+    });
   }
 
   #place(bounds) {

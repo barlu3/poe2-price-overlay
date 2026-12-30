@@ -24,8 +24,6 @@ jobs:
           gcc -O2 hands.c -o hands.exe -lgdi32 -lgdiplus -ldwmapi -lshcore -lwinmm
           cd ..; ls node_modules/electron/dist/electron.exe || node node_modules/electron/install.js
           git fetch -q --depth 1 origin tag v1.9.0 && git worktree add -q ../old v1.9.0 && cmd //c mklink //J ..\\old\\node_modules node_modules
-      - run: node_modules/electron/dist/electron.exe windows-check/probe.mjs | Out-String -Stream
-        continue-on-error: true
       - run: node windows-check/film.mjs old ../old
         continue-on-error: true
       - run: node windows-check/film.mjs new .
