@@ -17,20 +17,26 @@ export class Allowance {
   #rules = CAREFUL;
   #used = []; // when, oldest first
   #lockedUntil = 0;
+  #waiting = []; // for the next answer
 
   constructor(now = Date.now) {
     this.now = now;
   }
 
+  /** Whether the site has said how much it allows. */
+  get isKnown() {
+    return this.#rules !== CAREFUL;
+  }
+
   /**
    * Milliseconds until the next request may go out.
-   * @param isExtra  for one that is only nice to have. Those have to do with half of every limit
+   * @param share  how much of every limit it may use up. The less it matters, the smaller
    */
-  waitFor({ isExtra = false } = {}) {
+  waitFor({ share = 1 } = {}) {
     const now = this.now();
     let ready = Math.max(now, this.#lockedUntil);
     for (const { max, seconds } of this.#rules) {
-      const most = isExtra ? Math.floor(max / 2) + 1 : Math.max(max - 1, 1);
+      const most = Math.max(Math.min(Math.floor(max * share) + 1, max - 1), 1);
       const recent = this.#used.filter((time) => time > now - this.#span(seconds));
       // With that many used, the oldest ones have to drop out first.
       if (recent.length >= most) ready = Math.max(ready, recent[recent.length - most] + this.#span(seconds));
@@ -67,6 +73,12 @@ export class Allowance {
       }
     }
     if (rules.length) this.#rules = rules;
+    for (const resolve of this.#waiting.splice(0)) resolve();
+  }
+
+  /** Resolves with the next answer, as there may be more room than it seemed before that. */
+  learned() {
+    return new Promise((resolve) => this.#waiting.push(resolve));
   }
 
   #span(seconds) {

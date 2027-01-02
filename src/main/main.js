@@ -136,6 +136,8 @@ function start() {
   const checkTaps = new TapFilter();
   async function onCheckHotkey() {
     const tap = checkTaps.trigger();
+    // Connecting takes a moment, and so does reading the item. The two can go on at the same time.
+    if (tap && settings.get('offersInPanel')) session.defaultSession.preconnect({ url: TRADE });
     if (tap && (await tap) && (game.hasFocus || overlay.mode === 'edit')) itemCheck.press(screen.getCursorScreenPoint());
   }
 
@@ -256,6 +258,7 @@ function start() {
     sendSettings();
   });
   game.on('focus', () => {
+    overlay.stayOver(game.bounds);
     syncHotkeys();
     if (gameMissedRelease) {
       gameMissedRelease = false;
@@ -264,9 +267,10 @@ function start() {
     }
   });
   game.on('blur', () => {
-    if (!overlay.takesFocus) overlay.hide();
+    overlay.leave();
     setTimeout(syncHotkeys, 50);
   });
+  game.on('move', () => game.hasFocus && overlay.stayOver(game.bounds));
 
   // ---- Page ---------------------------------------------------------------------------------
 
@@ -299,6 +303,9 @@ function start() {
     searchOffers: (edits) => itemCheck.search(edits),
     openOffers: (edits) => itemCheck.open(edits),
     visitSeller: (id) => itemCheck.visit(id),
+    showOptions: () => itemCheck.showOptions(),
+    compare: (alternatives) => itemCheck.compare(alternatives),
+    openAlternative: (changes) => itemCheck.openAlternative(changes),
     signIn: () => account.signIn(),
     signOut: () => account.signOut(),
     openSite: () => shell.openExternal(SITE),

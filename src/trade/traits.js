@@ -107,6 +107,8 @@ const TOTALS = [
 const DEFENCES = {
   armour: 'ar', evasion: 'ev', 'evasion rating': 'ev', 'energy shield': 'es', 'maximum energy shield': 'es', 'runic ward': 'ward', 'maximum runic ward': 'ward',
 };
+// The same among the properties of an item, by the names of the site's filters.
+export const DEFENCE_NAMES = { ar: 'armour', ev: 'evasion', es: 'energyShield', ward: 'runicWard' };
 // Modifiers of a weapon that only change what its tooltip already shows.
 const LOCAL_DAMAGE = /^(adds # to # \w+ damage|#% increased (physical damage|attack speed|elemental damage))$/i;
 const LOCAL_CRITICAL = /^#% (to|increased) critical hit chance$/i;
@@ -347,9 +349,7 @@ function equipmentOf({ category, properties, corrupted, mirrored }) {
     values.dps = values.pdps + values.edps + perSecond(properties.chaosDamage);
     values.crit = properties.critical;
   }
-  if (category.startsWith('armour')) {
-    for (const [name, filter] of [['armour', 'ar'], ['evasion', 'ev'], ['energyShield', 'es'], ['runicWard', 'ward']]) if (properties[name]) values[filter] = properties[name] * atFull;
-  }
+  for (const filter of defencesOf({ category, properties })) values[filter] = properties[DEFENCE_NAMES[filter]] * atFull;
   if (properties.spirit) values.spirit = properties.spirit;
   return values;
 }
@@ -363,20 +363,22 @@ function improvement({ mods, properties }, filter) {
     if (text.startsWith('#%')) percent += values[0];
     else flat += values[0];
   }
-  const name = { ar: 'armour', ev: 'evasion', es: 'energyShield', ward: 'runicWard' }[filter];
-  const value = properties[name] / (1 + (properties.quality ?? 0) / 100);
+  const value = properties[DEFENCE_NAMES[filter]] / (1 + (properties.quality ?? 0) / 100);
   const plain = value / (1 + percent / 100) - flat;
   return Math.max((value / plain - 1) * 2, 0);
 }
 
+/** The defences that a piece of armour has, as the site calls them. */
+export const defencesOf = ({ category, properties }) => (category.startsWith('armour') ? Object.keys(DEFENCE_NAMES).filter((filter) => properties[DEFENCE_NAMES[filter]]) : []);
+
 /** The defences a modifier changes, if it does nothing else: "#% increased Armour and Evasion" -> ["ar", "ev"] */
-function defencesIn(text) {
+export function defencesIn(text) {
   const [, list] = text.toLowerCase().match(/^#%? (?:to|increased) (.+)$/) ?? [];
   const found = list?.split(/, | and /).map((name) => DEFENCES[name]) ?? [];
   return found.every(Boolean) ? found : [];
 }
 
-const isWorse = (text) => WORSE.some((pattern) => pattern.test(text));
+export const isWorse = (text) => WORSE.some((pattern) => pattern.test(text));
 /** Whether something makes the item worse, such as "10% reduced Attack Speed". */
 const isDrawback = (value, isLower) => (isLower ? value > 0 : value < 0);
 

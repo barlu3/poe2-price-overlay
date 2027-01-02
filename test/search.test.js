@@ -150,9 +150,3 @@ test('finds a single offer again, by everything but its price', () => {
   assert.deepEqual([gem.name, gem.type, gem.stats[0].filters], [undefined, 'Herald of Thunder', []]);
   assert.deepEqual([gem.filters.misc_filters.filters, gem.filters.type_filters], [{ gem_level: { min: 19, max: 19 } }, undefined]);
 });
-
-test('can ask for offers of the last day only', () => {
-  const { filters } = buildSearch(read(items.uniqueHelmet), { isToday: true });
-  assert.equal(filters.trade_filters.filters.indexed.option, '1day');
-  assert.equal(search(items.uniqueHelmet).filters.trade_filters.filters.indexed, undefined);
-});

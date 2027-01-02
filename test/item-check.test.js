@@ -111,6 +111,15 @@ function setUp({ under = 'Mageblood', league = 'Test League', readsFor = 0, clos
       await sleep(20);
       onStep({ isEdited: true, isSearching: false, total: min, wasAborted: signal.aborted, found: [offer(min)] });
     },
+    optionsFor: ({ name }) => ({ more: [`better ${name}`] }),
+    async compare({ name }, alternatives, { signal, onStep }) {
+      if (name === 'Headhunter') throw new Error('the comparison broke');
+      const results = (gain) => alternatives.map(({ id }) => ({ id, gain }));
+      onStep({ value: 5, results: results(null) });
+      await sleep(20);
+      onStep({ results: results(2), wasAborted: signal.aborted });
+    },
+    pageWith: ({ name }, changes, { league }) => `https://trade.example/${league}/${name}/${changes.join('+')}`,
     identify: ([{ text }]) => (text === 'Gibberish' ? null : { name: text, properties: {} }),
     async run({ name }, { signal, onStep }) {
       if (name === 'Divine Orb') return onStep({ traded: { price: 300 } });
@@ -310,6 +319,58 @@ test('the app searches only if the player wants that, and only while the panel i
   closed.itemCheck.search({ min: 1 });
   closed.itemCheck.open(null);
   assert.deepEqual([closed.shown.length, closed.opened.length], [2, 0]);
+});
+
+test('the player can ask what the item would be worth with other modifiers', async () => {
+  const world = setUp({ under: 'Slow' });
+  await world.press(HERE);
+  world.itemCheck.showOptions();
+  world.itemCheck.compare([{ id: 1 }]);
+  await pass(5);
+  assert.equal(world.shown.at(-1).whatIf, undefined, 'the panel isn’t for changes yet');
+  await world.press(HERE, 50);
+  world.itemCheck.showOptions();
+  assert.deepEqual(world.shown.at(-1).whatIf, { options: { more: ['better Slow'] } });
+  world.itemCheck.compare([{ id: 1 }]);
+  await pass(5);
+  world.itemCheck.compare([{ id: 2 }, { id: 3 }]); // before the first one was answered
+  await pass(50);
+  const { whatIf, page } = world.shown.at(-1);
+  assert.deepEqual(whatIf, { options: { more: ['better Slow'] }, value: 5, results: [{ id: 2, gain: 2 }, { id: 3, gain: 2 }], wasAborted: false });
+  assert.equal(page, 'https://trade.example/Slow', 'everything else is still there');
+  world.itemCheck.openAlternative(['chaos', 'life']);
+  assert.deepEqual([world.opened, world.overlay.mode], [['https://trade.example/Test League/Slow/chaos+life'], 'opening']);
+});
+
+test('a comparison needs live offers, and ends with the panel', async () => {
+  const off = setUp({ offersInPanel: false });
+  await off.press(HERE);
+  await off.press(HERE);
+  off.itemCheck.compare([{ id: 1 }]);
+  await pass(30);
+  assert.equal(off.shown.length, 1);
+  off.itemCheck.openAlternative(['chaos']);
+  assert.equal(off.opened.length, 1, 'the browser can still search');
+
+  const closed = setUp();
+  await closed.press(HERE);
+  await closed.press(HERE);
+  closed.itemCheck.compare([{ id: 1 }]);
+  await pass(5);
+  const { length } = closed.shown;
+  await closed.overlay.hide();
+  await pass(30);
+  closed.itemCheck.showOptions();
+  closed.itemCheck.openAlternative(['chaos']);
+  assert.deepEqual([closed.shown.length, closed.opened.length], [length, 0]);
+
+  const broken = setUp({ under: 'Headhunter' });
+  await broken.press(HERE);
+  await broken.press(HERE);
+  broken.itemCheck.compare([{ id: 1 }]);
+  await pass(5);
+  assert.match(broken.shown.at(-1).whatIf.results[0].problem, /Something went wrong/);
+  assert.match(broken.log.join(), /the comparison broke/);
 });
 
 test('another item gets its own panel', async () => {

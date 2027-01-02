@@ -14,6 +14,8 @@
 //
 // The table comes with the app, see dev/tiers.
 
+import { defencesIn, defencesOf } from './traits.js';
+
 // How likely it is to find a certain tier of a certain modifier on an item: it is one of about ten
 // for its three places, and has about eight tiers itself.
 const CHANCE = 0.04;
@@ -34,7 +36,8 @@ export class Tiers {
   /**
    * @param item  from readItem()
    * @returns a Map from its modifiers to the tiers in them, the best first. That is one for most of
-   *   them, and two for the sum of two: [{ best, worst, of, isSure, isPart, affix, range, top }]
+   *   them, and two for the sum of two: [{ family, best, worst, of, isSure, isPart, affix, range, top }]
+   *     family       the id of the modifier, see possible()
    *     best, worst  the tier, or the numbers it is between if several are possible
    *     of           how many there are for this kind of item
    *     isSure       false if the value may well come from other modifiers
@@ -65,10 +68,56 @@ export class Tiers {
     return Math.max(0, ...this.#table.families.flatMap(({ texts, tiers }) => (texts.includes(text) ? kinds.map((kind) => this.#on(kind, tiers).length) : [])));
   }
 
+  /**
+   * All modifiers that an item of this kind can roll at its level, as
+   *   [{ id, affix, texts, isLess, isDesecrated, tiers: [{ number, ranges }] }]
+   *     affix, texts, isLess  see family()
+   *     isDesecrated  whether only a desecration gives it
+   *     tiers         the best first, each with what can be rolled: [[[lowest, highest]]] for each
+   *                   number in each line
+   */
+  possible(item) {
+    const { itemLevel = Infinity } = item.properties;
+    const kinds = this.#likelyKindsOf(item);
+    return this.#table.families.flatMap(({ tags, tiers }, id) => {
+      const [all = []] = kinds.map((kind) => this.#on(kind, tiers)).sort((a, b) => b.length - a.length);
+      const own = all.map(([level, ranges]) => ({ level, number: 1 + all.filter(([other]) => other > level).length, ranges })).filter(({ level }) => level <= itemLevel);
+      return own.length ? { id, ...this.family(id), isDesecrated: tags.includes('unveiled_mod'), tiers: own.map(({ number, ranges }) => ({ number, ranges })) } : [];
+    });
+  }
+
+  /**
+   * A modifier by its id: { affix, texts, isLess }
+   *   affix   "prefix" or "suffix"
+   *   texts   its lines. All of them come and go together
+   *   isLess  for each line, whether it always reduces something: the site files "20% reduced" as "-20%
+   *           increased"
+   */
+  family(id) {
+    const { affix, texts, tiers } = this.#table.families[id];
+    const isLess = texts.map((_, t) => tiers.every(([, ranges]) => ranges[t].length > 0 && ranges[t].flat().every((end) => end < 0)));
+    return { affix, texts, isLess };
+  }
+
   /** The numbers of the kinds that an item can be. An unknown base can be any of its category. */
   #kindsOf({ type, category }) {
     const { bases, kinds } = this.#table;
     return Object.hasOwn(bases, type) ? [bases[type]] : kinds.flatMap((other, kind) => (other === category ? [kind] : []));
+  }
+
+  /** The same, but without those of a category that can't have what an unknown base has. */
+  #likelyKindsOf(item) {
+    const kinds = this.#kindsOf(item);
+    const textsOn = (kind) => this.#table.families.flatMap(({ texts, tiers }) => (this.#on(kind, tiers).length ? texts : []));
+    // Armour can only increase the defences it has.
+    const defencesOn = (texts) => [...new Set(texts.filter((text) => text.startsWith('#% increased')).flatMap(defencesIn))].sort().join();
+    const own = defencesOf(item).sort().join();
+    const rolled = item.mods.filter(({ source }) => source === 'explicit').map(({ text }) => text);
+    const fits = kinds.map((kind) => {
+      const texts = textsOn(kind);
+      return rolled.filter((text) => texts.includes(text)).length + (own && defencesOn(texts) === own ? rolled.length + 1 : 0);
+    });
+    return kinds.filter((_, i) => fits[i] === Math.max(...fits));
   }
 
   #on(kind, tiers) {
@@ -109,7 +158,7 @@ export class Tiers {
 const isAllowed = (level, { itemLevel = Infinity, requiredLevel = Infinity }) => level <= itemLevel && Math.floor((level * 4) / 5) <= requiredLevel;
 
 /** How many prefixes and suffixes an item can have. */
-function roomOn({ rarity, category, mods }) {
+export function roomOn({ rarity, category, mods }) {
   const most = rarity === 'magic' ? 1 : category === 'jewel' ? 2 : 3;
   const more = (text) => mods.reduce((sum, mod) => sum + (mod.text === text ? mod.values[0] : 0), 0);
   return { prefix: most + more('# Prefix Modifier allowed'), suffix: most + more('# Suffix Modifier allowed') };
@@ -247,6 +296,7 @@ function verdictOn(line, ways) {
     const t = family.texts.indexOf(line.text);
     const ends = (n) => tiers.flatMap(({ ranges }) => ranges[t][n]);
     return {
+      family: family.id,
       best: tiers[0].number,
       worst: tiers.at(-1).number,
       of: family.of,

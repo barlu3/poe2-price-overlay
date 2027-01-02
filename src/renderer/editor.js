@@ -1,17 +1,20 @@
-// The panel beside an item once the player wants to change something in it: every modifier with a
-// tick and the least and the most it may have, a button to search again, and all offers. Each shows
-// its details beside the panel while the mouse is on it. A click keeps them there, with the way to
-// the seller.
+// The panel beside anything that can be searched for: its value, the search with every modifier, and the
+// offers. After the first key press it only shows them. The second one makes it clickable, and it must
+// not look different then, apart from the colours, or it would seem to close and open again.
+//
+// Every modifier has a tick and the least and the most it may have. Each offer shows its details beside
+// the panel while the mouse is on it. A click keeps them there, with the way to the seller.
 //
 // The layout follows the price check of Exiled Exchange 2:
 // https://github.com/Kvan7/Exiled-Exchange-2
 
 import { displayHotkey } from '../shared/hotkey.js';
 import { formatPrice, pickUnit } from '../shared/pricing.js';
-import { formatAge } from '../trade/estimate.js';
-import { aboutRefusal, amountTag, asEstimated, comparison, daily, demandFor, headline, listOf, note, percent, place, title, when } from './check.js';
-import { h, svg } from './dom.js';
-import { tierTags } from './parts.js';
+import { average, formatAge } from '../trade/estimate.js';
+import { aboutRefusal, amountTag, asEstimated, comparison, daily, demandFor, headline, listOf, note, percent, place, possible, title, when } from './check.js';
+import { h, svg, update } from './dom.js';
+import { priceTag, tierTags } from './parts.js';
+import { renderWhatIf, startOver } from './what-if.js';
 
 const CLOSENESS = {
   wide: ['Loose', 'Allows much lower rolls: 60% of yours, or 30% of the range less on uniques'],
@@ -23,6 +26,8 @@ const CHOICES = {
   corrupted: [['no', 'Not corrupted'], ['yes', 'Corrupted'], ['any', 'Corrupted or not']],
   listed: [['any', 'Listed any time'], ['day', 'Listed since yesterday'], ['days', 'Listed in 3 days'], ['week', 'Listed in a week']],
 };
+// How high the list of offers gets, in lines of text. styles.css has the same.
+const OFFERS = 12;
 
 // What is being edited. The page is sent the whole check again and again while the app finds out
 // more, and none of that may undo what the player did in the meantime.
@@ -32,6 +37,8 @@ let isTouched = false;
 let showsAll = false;
 let shownForm = null; // what the form was built from
 let pinned = null; // the id of the offer that was clicked
+let isTrying = false; // whether "What if" is there instead of the search
+let top = Infinity; // of the panel
 let latest = null; // the arguments of the last call
 
 export function renderEditor(root, view, data, settings) {
@@ -40,21 +47,34 @@ export function renderEditor(root, view, data, settings) {
   if (check.number !== number || !root.querySelector('.editor')) {
     // Once closed it starts over, even for the same item.
     number = check.number;
-    [edits, isTouched, showsAll, shownForm, pinned] = [null, false, false, null, null];
+    [edits, isTouched, showsAll, shownForm, pinned, isTrying, top] = [null, false, false, null, null, false, Infinity];
+    startOver();
     root.dataset.rarity = check.item.rarity;
     root.replaceChildren(
       title(check.item),
-      h('div', { class: 'editor' }, h('div', { class: 'summary' }), h('form', { onsubmit: submit }), h('div', { class: 'results' })),
+      h('div', { class: 'editor' }, h('div', { class: 'summary' }), h('form', { class: 'asked', onsubmit: submit }), h('div', { class: 'results' }), h('form', { class: 'whatif', hidden: true })),
+      h('p', { class: 'again' }),
     );
   }
   if (!isTouched) edits = structuredClone(check.search.edits);
   if (formKey() !== shownForm) {
     shownForm = formKey();
-    renderForm(root.querySelector('form'), check);
+    renderForm(root.querySelector('.asked'), check);
   }
+  if (isTrying) renderWhatIf(root.querySelector('.whatif'), view, data, settings, { onBack: leaveWhatIf, onResize: settle });
   renderSummary();
   renderResults();
-  place(root, view);
+  renderHint();
+  settle();
+}
+
+/** Puts the panel where it has room for everything that is still to come. */
+function settle() {
+  const { root, view, settings } = latest;
+  const line = parseFloat(getComputedStyle(root).lineHeight);
+  const isWaiting = settings.offersInPanel && view.check.isSearching && !isTrying;
+  const missing = isWaiting ? Math.max(OFFERS * line - root.querySelector('.results').offsetHeight, 0) : 0;
+  top = place(root, view, { needs: root.offsetHeight + missing, top });
 }
 
 /** What the form depends on. Once the player has changed something, it is only rebuilt for them. */
@@ -80,16 +100,38 @@ function submit(event) {
 
 const openSite = () => bridge.send('openOffers', edits);
 
+/** Puts "What if" where the search and the offers are, with the same height. */
+function openWhatIf() {
+  const { root, view, data, settings } = latest;
+  const [asked, results, whatIf] = ['.asked', '.results', '.whatif'].map((name) => root.querySelector(name));
+  whatIf.style.minHeight = `max(24rem, ${results.getBoundingClientRect().bottom - asked.getBoundingClientRect().top}px)`;
+  releaseOffer();
+  isTrying = true;
+  [asked.hidden, results.hidden, whatIf.hidden] = [true, true, false];
+  renderWhatIf(whatIf, view, data, settings, { onBack: leaveWhatIf, onResize: settle });
+  whatIf.querySelector('.find').focus();
+  if (!view.check.whatIf) bridge.send('showOptions');
+  settle();
+}
+
+function leaveWhatIf() {
+  const { root } = latest;
+  isTrying = false;
+  for (const name of ['.asked', '.results', '.whatif']) root.querySelector(name).hidden = name === '.whatif';
+  settle();
+}
+
 // ---- The search -------------------------------------------------------------------------------
 
-function renderForm(form, { search: { filters, canChooseBase }, item }) {
+function renderForm(form, { search: { filters, canChooseBase }, item, kind }) {
   const lines = (group) => filters.map((filter, i) => ({ filter, i })).filter(({ filter }) => filter.group === group);
   const [main, other, own] = ['main', 'other', 'item'].map(lines);
   // Ticked ones must never be out of sight.
-  const hidden = other.filter(({ i }) => !edits.lines[i].isOn);
+  const hidden = other.filter(({ filter, i }) => filter.isBehind && !edits.lines[i].isOn);
   const shown = showsAll || !main.length ? other : other.filter((one) => !hidden.includes(one));
   const isFolded = hidden.length > 0 && shown.length < other.length;
   const hasNumbers = filters.some(({ limits, group }) => limits && group !== 'item');
+  const places = filters.flatMap(({ place: rolled }) => rolled ?? []);
   const { offersInPanel } = latest.settings;
   form.replaceChildren(
     ...[
@@ -97,7 +139,7 @@ function renderForm(form, { search: { filters, canChooseBase }, item }) {
         h(
           'div',
           { class: 'closeness', role: 'group', 'aria-label': 'How close the rolls have to be' },
-          h('span', {}, 'Rolls'),
+          h('span', {}, places.length > 1 ? `Rolled ${percent(average(places))} overall` : 'Rolls'),
           ...Object.entries(CLOSENESS).map(([name, [label, explanation]]) => h('button', { type: 'button', 'data-tip': explanation, onclick: () => setAll(name) }, label)),
         ),
       h(
@@ -124,6 +166,7 @@ function renderForm(form, { search: { filters, canChooseBase }, item }) {
         { class: 'actions' },
         offersInPanel && h('button', { type: 'submit', class: 'main' }, 'Search'),
         h('button', { type: 'button', class: offersInPanel ? '' : 'main', onclick: openSite }, 'Open trade site'),
+        kind === 'similar' && h('button', { type: 'button', 'data-tip': 'See what it would sell for with other modifiers', onclick: openWhatIf }, 'What if…'),
         h('button', { type: 'button', class: 'link reset', hidden: !isTouched, onclick: reset }, 'Reset'),
       ),
     ].filter(Boolean),
@@ -206,8 +249,8 @@ function reset() {
 
 function rebuildForm() {
   const { root, view } = latest;
-  renderForm(root.querySelector('form'), view.check);
-  place(root, view);
+  renderForm(root.querySelector('.asked'), view.check);
+  settle();
 }
 
 // ---- The answer -------------------------------------------------------------------------------
@@ -223,19 +266,41 @@ function outcome({ total, isLoose, looked, found, isSearching }) {
 
 function renderSummary() {
   const { root, view, data, settings } = latest;
-  const { isEdited, total, value, isSearching, problem } = view.check;
+  const { check, mode, isOpening } = view;
+  const { item, kind, seen, isEdited, total, value, traits, problem, isShort } = check;
   const { dataset } = data;
+  const isSearching = check.isSearching && !isOpening; // opening the site ends the app's own search
   const parts = [];
-  if (view.isOpening) parts.push(note('Opening the trade site…'));
-  if (!isEdited) parts.push(...headline(view, dataset, settings));
-  else if (value) parts.push(...asEstimated(view.check, dataset, settings.reference));
-  if (isEdited && total !== undefined) parts.push(note(outcome(view.check)));
-  if (isEdited && view.check.demand) parts.push(demandFor(view.check));
+  if (!isEdited) parts.push(...headline(check, isSearching, dataset, settings));
+  else if (value) parts.push(...asEstimated(check, dataset, settings.reference));
+  // The first line says so as well if the app is still at it. A line of its own would come and go.
+  const busy = isOpening ? 'Opening the trade site…' : isSearching && 'Searching the trade site…';
+  const first = parts[0]?.matches('.value') ? parts[0] : h('div', { class: 'value' });
+  if (busy) first.append(h('span', { class: 'busy' }, busy));
+  if (busy && first !== parts[0]) parts.unshift(first);
+  if (isEdited && total !== undefined) parts.push(note(outcome(check)));
+  if (isEdited) parts.push(demandFor(check));
+  if (kind === 'rolls' && total !== undefined && seen[0]) parts.push(note('With any rolls from ', priceTag(seen[0].price, pickUnit(seen[0].price, dataset.refs, settings.reference))));
   if (problem) parts.push(h('p', { class: 'problem' }, problem));
-  parts.push(...[aboutRefusal(view.check, settings, '')].filter(Boolean));
-  if (isSearching && !view.isOpening) parts.push(note('Searching the trade site…'));
-  if (!settings.offersInPanel) parts.push(note(`Live offers are off, so this opens your search in the browser. The settings say why (${displayHotkey(settings.hotkey)}, then the gear).`));
-  root.querySelector('.summary').replaceChildren(...parts);
+  parts.push(aboutRefusal(check, settings, mode === 'edit' ? '' : ' twice'));
+  if (isShort && !isEdited) parts.push(note('The trade site allows only so many searches at a time. In a few minutes this can be more exact.'));
+  if (kind === 'similar' && !item.unread.length && !traits.some(({ weight }) => weight > 0)) parts.push(note('As far as this app knows, nobody pays more for any of its modifiers.'));
+  if (kind !== 'same' && item.unread.length) parts.push(note(`Not counted, as this app doesn’t know it: ${item.unread.map((text) => `“${text}”`).join(', ')}`));
+  if (!settings.offersInPanel && kind !== 'same') {
+    parts.push(note(`Live offers are off, so there is no estimate${kind === 'rolls' ? ' for these rolls' : ''}, and your browser opens the search. The settings say why (${displayHotkey(settings.hotkey)}${mode === 'edit' ? '' : ' twice'}, then the gear).`));
+  }
+  if (item.candidates) parts.push(listOf('It can be one of these', possible(item.candidates, seen, dataset, settings.reference)));
+  const summary = root.querySelector('.summary');
+  summary.classList.toggle('live', settings.offersInPanel);
+  update(summary, ...parts);
+}
+
+/** What the next key press does. */
+function renderHint() {
+  const { root, view, settings } = latest;
+  const { league } = view.check;
+  const does = view.mode === 'edit' ? ' again to open the trade site' : ' again to change the search';
+  update(root.querySelector('.again'), h('span', {}, h('kbd', {}, displayHotkey(settings.checkHotkey)), does), h('span', { class: 'when' }, league));
 }
 
 function renderResults() {
@@ -249,7 +314,7 @@ function renderResults() {
   }
   if (!found?.length) {
     const one = !item.candidates && !settings.offersInPanel && seen[0];
-    return results.replaceChildren(...(one ? [listOf('Cheapest offer each day', daily(one, data.dataset, settings.reference))] : []));
+    return update(results, one && listOf('Cheapest offer each day', daily(one, data.dataset, settings.reference)));
   }
   const canCompare = kind !== 'same';
   const heads = [
@@ -259,7 +324,8 @@ function renderResults() {
     ['listed', 'Listed', 'How long ago'],
     ['seller', 'Seller'],
   ].filter(Boolean);
-  results.replaceChildren(
+  update(
+    results,
     h(
       'table',
       {},
@@ -279,6 +345,7 @@ function offerRow(offer, kind, canCompare) {
     'tr',
     {
       class: id === pinned && 'pinned',
+      'data-id': id, // two can look the same
       tabindex: 0,
       onpointerenter: () => peek(offer, row),
       onpointerleave: () => peek(null),

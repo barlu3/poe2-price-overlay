@@ -10,7 +10,6 @@ import { isRolled } from './traits.js';
  * @param item     from readItem()
  * @param traits   what the offers must have, from traits.js. None for items that are all the same
  * @param by       how close to the item's own values: "near", "close" or "wide"
- * @param isToday  whether to leave out offers that are older than a day
  * @param isLight  whether to do without the site's totals. They describe an item best, but are a lot
  *                 of work for the site, and it refuses searches that are too much. Instead, this
  *                 asks for the one modifier that adds the most to each. That finds worse items as
@@ -19,13 +18,13 @@ import { isRolled } from './traits.js';
  *                 refuses anything more. What is left out is up to isWanted() then
  * @returns the query for the trade site
  */
-export function buildSearch(item, { traits = [], by = 'close', isToday = false, isLight = false, isBare = false } = {}) {
+export function buildSearch(item, { traits = [], by = 'close', isLight = false, isBare = false } = {}) {
   const parts = traits.map((trait) => {
     const part = (isLight && trait.strongest) || trait;
     const least = part.limits[by];
     return { ...part, limit: least !== undefined && { [part.isWorse ? 'max' : 'min']: least } };
   });
-  return assemble(item, parts, { listed: isToday ? 'day' : 'any', isBare });
+  return assemble(item, parts, { isBare });
 }
 
 /**

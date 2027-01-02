@@ -29,7 +29,9 @@ const tiersOf = (item, lines) => find(item, lines).map(inShort);
 test('the kind of item and the value tell the tier', () => {
   const lines = ['Adds 1 to 47 Lightning damage to Attacks', '+167 to Accuracy Rating', '+156 to maximum Mana', '+45% to Fire Resistance', '+31% to Lightning Resistance', '+14 to Strength'];
   assert.deepEqual(tiersOf(RING, lines), ['T3/9', 'T4/8', 'T2/12', 'T1/8', 'T3/8', 'T6/8']);
-  assert.deepEqual(find(RING, lines)[2], [{ best: 2, worst: 2, of: 12, isSure: true, isPart: false, affix: 'prefix', range: [[150, 164]], top: [[165, 179]] }]);
+  const [{ family, ...mana }] = find(RING, lines)[2];
+  assert.deepEqual(tiers.family(family), { affix: 'prefix', texts: ['# to maximum Mana'], isLess: [false] });
+  assert.deepEqual(mana, { best: 2, worst: 2, of: 12, isSure: true, isPart: false, affix: 'prefix', range: [[150, 164]], top: [[165, 179]] });
   assert.deepEqual(tiersOf({ type: 'Twig Focus', category: 'armour.focus' }, ['+156 to maximum Mana']), ['T1/11'], 'the same is the best on a focus');
 });
 
@@ -109,4 +111,23 @@ test('the table fits the list of names, and better tiers are better', () => {
     }
     assert.deepEqual(all.map(([level]) => level), all.map(([level]) => level).toSorted((a, b) => b - a), texts[0]);
   }
+});
+
+test('lists what an item can get, with the tiers that its level allows', () => {
+  const possible = (item) => tiers.possible({ rarity: 'rare', properties: {}, unread: [], mods: [], ...item });
+  const ring = possible(RING);
+  const mana = ring.find(({ texts }) => String(texts) === '# to maximum Mana');
+  assert.deepEqual([mana.affix, mana.isDesecrated, mana.tiers.length, mana.tiers[0]], ['prefix', false, 12, { number: 1, ranges: [[[165, 179]]] }]);
+  assert.deepEqual(tiers.family(mana.id).texts, mana.texts);
+  const low = possible({ ...RING, properties: { itemLevel: 20 } }).find(({ id }) => id === mana.id);
+  assert.deepEqual(low.tiers, mana.tiers.slice(-low.tiers.length));
+  assert.ok(low.tiers[0].number > 1);
+  assert.ok(ring.some(({ isDesecrated }) => isDesecrated));
+  assert.ok(!ring.some(({ texts }) => /increased Physical Damage/.test(texts)), 'that is for weapons');
+
+  // The name of a base may be new, but what is on the item says which ones it can be.
+  const unknown = (...lines) => possible({ type: 'Brand New Boots', category: 'armour.boots', properties: { evasion: 200 }, mods: lines.map((line) => ({ ...lexicon.findStat(line), source: 'explicit' })) });
+  const increases = unknown('50% increased Evasion Rating').flatMap(({ texts }) => texts).filter((text) => /^#% increased .*(Armour|Evasion|Energy Shield)/.test(text));
+  assert.deepEqual([...new Set(increases)], ['#% increased Evasion Rating']);
+  assert.deepEqual(possible({ type: 'Something', category: 'no such thing' }), []);
 });

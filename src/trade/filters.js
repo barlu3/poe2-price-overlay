@@ -16,13 +16,16 @@ const EXACT = 'exact';
  *          "the first three traits" are the first three lines
  *   other  everything else that is on the item, such as the single resistances behind a total
  *   item   its level and quality. These have "field" instead of an id: [group, name] of the site
+ *   Some of the others are already in one of the first lines, or in a rune that anyone can add. Those
+ *   have "isBehind".
  */
 export function filtersOf(item, traits) {
   const { properties, rarity } = item;
   const names = new Set(traits.map(({ name }) => name));
   const isGem = rarity === 'gem';
   // What the reader finds in the description of a gem isn't a modifier.
-  const rest = isGem ? [] : item.mods.filter(({ text }) => !names.has(text)).map(traitOf);
+  const inTotals = new Set(traits.flatMap(({ weight, parts = [] }) => (weight > 0 ? parts : [])));
+  const rest = isGem ? [] : item.mods.filter(({ text }) => !names.has(text)).map((mod) => ({ ...traitOf(mod), isBehind: inTotals.has(mod) || mod.source === 'added' }));
   const field = (words, value, place, isOn = false) => value > 0 && { words, value, field: place, isOn, limits: { near: value, close: value, wide: value } };
   return [
     ...traits.map((trait) => ({ ...trait, group: trait.weight > 0 ? 'main' : 'other' })),
@@ -43,9 +46,10 @@ export function filtersOf(item, traits) {
  * best first. They are explained in tiers.js, and also have the "words" of their modifier.
  */
 export function describeFilters(filters) {
-  return filters.map(({ words, inWords, value, group, isWorse = false, place = null, limits, name, parts = [] }) => ({
+  return filters.map(({ words, inWords, value, group, isWorse = false, isBehind = false, place = null, limits, name, parts = [] }) => ({
     words: words ?? inWords(value),
     group,
+    isBehind,
     place,
     tiers: parts.flatMap((mod) => (mod.tiers ?? []).map((tier) => ({ ...tier, words: wordsOf(mod) }))).sort((a, b) => a.worst - b.worst),
     isWorse,

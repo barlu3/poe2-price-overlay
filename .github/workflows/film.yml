@@ -1,4 +1,4 @@
-# Temporary: what each window call does to the screen.
+# Temporary: films the overlay on a real Windows machine.
 name: Film the overlay on Windows
 on:
   push:
@@ -16,11 +16,19 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - name: Compile
+      - name: Compile and get the old version
         shell: bash
         run: |
           cd windows-check
           gcc -O2 game.c -o game.exe -lgdi32 -lgdiplus -mwindows
           gcc -O2 hands.c -o hands.exe -lgdi32 -lgdiplus -ldwmapi -lshcore -lwinmm
           cd ..; ls node_modules/electron/dist/electron.exe || node node_modules/electron/install.js
-      - run: node_modules/electron/dist/electron.exe windows-check/calls.mjs | Out-String -Stream
+          git fetch -q --depth 1 origin tag v1.9.1 && git worktree add -q ../old v1.9.1 && cmd //c mklink //J ..\\old\\node_modules node_modules
+      - run: node windows-check/film.mjs old ../old
+        continue-on-error: true
+      - run: node windows-check/film.mjs new .
+        continue-on-error: true
+      - name: Contact sheets
+        shell: bash
+        run: |
+          cd windows-check/film && ls | wc -l; tar -czf ../film.tgz . && base64 -w 3000 ../film.tgz | sed 's/^/FILM /'

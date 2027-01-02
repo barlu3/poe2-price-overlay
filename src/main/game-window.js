@@ -1,7 +1,7 @@
 // Watches for the game window: whether it has focus, where it is, and whether it accepts our keys.
 //
-// electron-overlay-window can also pin a window of ours to the game permanently. Only its
-// tracking half is used here, so nothing sits on top of the game while the overlay is closed.
+// electron-overlay-window can also keep a window of ours over the game. Only its tracking half is used
+// here, as overlay.js has to open without the game as well.
 
 import { EventEmitter } from 'node:events';
 import { screen } from 'electron';
@@ -9,12 +9,20 @@ import overlayLibrary from 'electron-overlay-window';
 
 const { OverlayController: tracker } = overlayLibrary;
 
-/** Emits "focus" and "blur" as the game gains and loses focus, and "found" when it first appears. */
+// Dragging or resizing the game's window reports many places in a row.
+const SETTLE = 50;
+
+/**
+ * Emits "focus" and "blur" as the game gains and loses focus, "found" when it first appears, and
+ * "move" when its window has another place or size.
+ */
 export class GameWindow extends EventEmitter {
   hasFocus = false;
   isFound = false;
   // Windows silently drops key presses sent to a program with more rights than the sender.
   needsAdmin = false;
+
+  #moving = null;
 
   track(title) {
     tracker.events.on('attach', (event) => {
@@ -28,6 +36,12 @@ export class GameWindow extends EventEmitter {
     });
     tracker.events.on('focus', () => this.#setFocus(true));
     tracker.events.on('blur', () => this.#setFocus(false));
+    tracker.events.on('moveresize', () => {
+      this.#moving ??= setTimeout(() => {
+        this.#moving = null;
+        this.emit('move');
+      }, SETTLE);
+    });
     tracker.attachByTitle(undefined, title);
   }
 

@@ -1,6 +1,11 @@
-// The one window this app has: transparent, frameless, and laid over the whole game while in use.
+// The one window this app has: transparent, frameless, and laid over the whole game.
 //
-//   hidden  not on screen at all, so it can't cost frames or swallow clicks
+// It stays there for as long as the game is in front, mostly with nothing in it. A key press only
+// changes what the page shows. Showing and hiding a window of that size each time would flicker:
+// Windows needs a moment for it, and may also switch to another way of bringing the game to the
+// screen. Exiled Exchange 2 keeps its window in the same way.
+//
+//   hidden  nothing. Clicks pass through
 //   card    small price card by the cursor. The game keeps focus and clicks pass through
 //   check   value and offers for one item, beside its tooltip in the game. Otherwise like the card
 //   edit    the check, once the player wants to change something in it. Takes focus like the table
@@ -23,9 +28,13 @@ const PAGE = fileURLToPath(new URL('../renderer/index.html', import.meta.url));
 const LEASH = 48;
 const LEASH_LINES = 1080;
 const LEASH_CHECK = 50;
-// A window that was just hidden stays on the screen until Windows draws the next frame. The same goes
-// for leaving it out of pictures.
+// What was just cleared stays on the screen until Windows draws the next frame. The same goes for
+// leaving the window out of pictures.
 const TWO_FRAMES = 35;
+// The page mostly needs a few hundredths of a second to clear itself.
+const CLEARING = 150;
+// Going back to the game, the focus takes a moment to arrive there.
+const ON_ITS_WAY = 250;
 // Since Windows 10 version 2004, a window can stay on the screen and still be missing in pictures.
 const CAN_STAY = process.platform === 'win32' && Number(os.release().split('.')[2]) >= 19041;
 
@@ -43,6 +52,10 @@ export class Overlay extends EventEmitter {
   #view = { mode: 'hidden' };
   #isSending = false;
   #gone = Promise.resolve();
+  #home = null; // where the game is, while it is in front
+  #leaving;
+  #placed = {}; // the bounds it was given last, and those it got
+  #takesClicks = null;
 
   constructor() {
     super();
@@ -84,6 +97,47 @@ export class Overlay extends EventEmitter {
   /** Whether what is shown needs the focus, which is up to the caller to get. */
   get takesFocus() {
     return ['table', 'edit', 'opening'].includes(this.mode);
+  }
+
+  /** The game is in front, and there. Call it again whenever the game moves. */
+  stayOver(bounds) {
+    if (!(bounds.width > 0 && bounds.height > 0)) return;
+    const hasMoved = this.#home && !isSame(bounds, this.#home);
+    this.#home = bounds;
+    if (hasMoved && (this.mode === 'card' || this.mode === 'check')) this.hide(); // it was beside something
+    this.#gone.then(() => this.#rest());
+  }
+
+  /** Something else is in front. That may be this window. */
+  leave() {
+    this.#home = null;
+    if (this.takesFocus) return;
+    if (this.mode === 'hidden') this.#gone.then(() => this.#rest());
+    else this.hide();
+  }
+
+  /** Where it belongs while there is nothing in it. */
+  #rest() {
+    clearTimeout(this.#leaving);
+    if (this.mode !== 'hidden') return;
+    if (this.#home) {
+      this.#place(this.#home);
+      this.#appear();
+    } else {
+      this.#leaving = setTimeout(() => this.mode === 'hidden' && !this.#home && this.window.hide(), ON_ITS_WAY);
+    }
+  }
+
+  #appear() {
+    if (this.window.isVisible()) return;
+    this.window.showInactive();
+    this.window.setAlwaysOnTop(true, 'screen-saver');
+  }
+
+  #takeClicks(takesClicks) {
+    if (takesClicks === this.#takesClicks) return;
+    this.#takesClicks = takesClicks;
+    this.window.setIgnoreMouseEvents(!takesClicks);
   }
 
   send(channel, payload) {
@@ -148,8 +202,8 @@ export class Overlay extends EventEmitter {
   showEditor() {
     clearInterval(this.#leash);
     this.mode = 'edit';
+    this.#takeClicks(true);
     this.#sendView({ ...this.#view, mode: 'edit' });
-    this.window.setIgnoreMouseEvents(false);
     this.window.focus();
   }
 
@@ -157,7 +211,7 @@ export class Overlay extends EventEmitter {
   showOpening() {
     clearInterval(this.#leash);
     this.mode = 'opening';
-    this.window.setIgnoreMouseEvents(true);
+    this.#takeClicks(false);
     this.#sendView({ ...this.#view, isOpening: true });
   }
 
@@ -175,10 +229,8 @@ export class Overlay extends EventEmitter {
       area: { width: bounds.width, height: bounds.height },
     });
     this.#stayNear(cursor);
-    if (isUp) return; // Only what it shows has changed.
-    this.window.setIgnoreMouseEvents(true);
-    this.window.showInactive();
-    this.window.setAlwaysOnTop(true, 'screen-saver');
+    this.#takeClicks(false);
+    this.#appear();
   }
 
   /** Goes away as soon as the cursor leaves the item it is on. */
@@ -195,10 +247,9 @@ export class Overlay extends EventEmitter {
     this.#leaveItem();
     this.#place(bounds);
     this.mode = 'table';
+    this.#takeClicks(true);
     this.#sendView({ mode: 'table', item, showsSettings });
-    this.window.setIgnoreMouseEvents(false);
-    this.window.show();
-    this.window.setAlwaysOnTop(true, 'screen-saver');
+    this.#appear();
     this.window.focus();
   }
 
@@ -214,13 +265,13 @@ export class Overlay extends EventEmitter {
   async #close() {
     this.#leaveItem();
     this.mode = 'hidden';
-    this.window.setIgnoreMouseEvents(true);
-    // Windows shows a window's last frame until it paints a new one. Paint an empty one before
-    // hiding, or the next card would open with a flash of this content.
+    this.#takeClicks(false);
     this.#sendView({ mode: 'hidden' });
-    await Promise.race([new Promise((resolve) => this.once('blank', resolve)), sleep(150)]);
+    const isBlank = await Promise.race([new Promise((resolve) => this.once('blank', () => resolve(true))), sleep(CLEARING, false)]);
     if (this.mode !== 'hidden') return; // opened again in the meantime
-    this.window.hide();
+    // Even if the page is stuck, the old content must go. It comes back with the next view then.
+    if (isBlank) this.#rest();
+    else this.window.hide();
     await sleep(TWO_FRAMES);
   }
 
@@ -243,9 +294,15 @@ export class Overlay extends EventEmitter {
   }
 
   #place(bounds) {
+    const { wanted, got } = this.#placed;
+    // Windows may have moved it, for example when a monitor was turned off.
+    if (wanted && isSame(bounds, wanted) && isSame(this.window.getBounds(), got)) return;
     this.window.setBounds(bounds);
     // Moving to a monitor with another scale factor applies the size using the old one. By now
     // the window is on the new monitor, so repeating the call corrects it.
     this.window.setBounds(bounds);
+    this.#placed = { wanted: bounds, got: this.window.getBounds() };
   }
 }
+
+const isSame = (a, b) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
