@@ -8,6 +8,9 @@
 // that search on the trade site, in the player's browser. A button beside each offer does the same
 // with only that offer, to get to its seller from there.
 //
+// The panel also lets the player try out other modifiers on the item, see what-if.js in src/trade. What
+// comes of that is in the panel's content as "whatIf": { options, value, results }.
+//
 // One picture per key press and never one by itself. GGG's rules for tools demand that: "Reading
 // from the screen or clipboard may only be performed once per manual key press."
 // (https://www.pathofexile.com/developer/docs) So nothing but the hotkey may call press().
@@ -16,16 +19,18 @@ import { EventEmitter } from 'node:events';
 import { isDeepStrictEqual } from 'node:util';
 import { cutOut, isStillThere } from './patch.js';
 
-// A hand resting on the mouse moves it a little. The smallest slots in the game, those of a quad
-// tab, are more than 20 pixels wide.
-const STILL = 6;
+// A hand resting on the mouse moves it a little. That is less than half of the smallest slots in the
+// game, those of a quad tab, which are 26 pixels wide on a screen with 1080 lines.
+const STILL = 12;
+const STILL_LINES = 1080;
 
 /**
  * Emits "edit" once the panel waits for clicks, and "open" with the address of the search that the
  * browser should show.
  */
 export class ItemCheck extends EventEmitter {
-  // Two look-ups: { number, cursor, controller, patch, item, league, dataset, content, edits, isPressedAgain }
+  // Two look-ups: { number, cursor, controller, patch, item, league, dataset, content, edits, isPressedAgain,
+  // whatIf, comparison }. "controller" stops its search, and "comparison" that of "What if"
   #shown = null; // the one in the panel
   #pending = null; // the one after it, which has nothing to show yet
   #count = 0;
@@ -42,7 +47,7 @@ export class ItemCheck extends EventEmitter {
     Object.assign(this, { game, overlay, reader, prices, check, settings, log });
     // The player moved on, so whatever is still on its way isn't needed any more.
     overlay.on('checkClosed', () => {
-      for (const one of [this.#shown, this.#pending]) one?.controller.abort();
+      for (const one of [this.#shown, this.#pending]) stop(one);
       this.#shown = this.#pending = null;
     });
   }
@@ -54,7 +59,7 @@ export class ItemCheck extends EventEmitter {
 
   /** @param cursor  where it is on the screen */
   press(cursor) {
-    const isAt = (one) => one && Math.hypot(cursor.x - one.cursor.x, cursor.y - one.cursor.y) <= STILL;
+    const isAt = (one) => one && Math.hypot(cursor.x - one.cursor.x, cursor.y - one.cursor.y) <= STILL * Math.max(1, this.game.bounds.height / STILL_LINES);
     if (this.overlay.mode === 'edit') return this.open(this.#shown.edits);
     if (isAt(this.#pending)) this.#pending.isPressedAgain = true;
     else if (this.overlay.mode === 'check' && isAt(this.#shown) && this.#shown.content.page) this.#edit();
@@ -63,7 +68,7 @@ export class ItemCheck extends EventEmitter {
 
   async #lookUp(cursor) {
     const before = this.#shown;
-    const next = { cursor, number: ++this.#count, controller: new AbortController(), patch: null, item: null, league: null, dataset: null, content: null, edits: null, isPressedAgain: false };
+    const next = { cursor, number: ++this.#count, controller: new AbortController(), patch: null, item: null, league: null, dataset: null, content: null, edits: null, isPressedAgain: false, whatIf: null, comparison: null };
     const { signal } = next.controller;
     let mode;
     // The player may go on to something else at any time, and then this isn't needed any more.
@@ -78,14 +83,13 @@ export class ItemCheck extends EventEmitter {
     let box = null;
     const show = (content) => {
       if (signal.aborted) return;
-      if (next.content) this.overlay.updateCheck(content);
-      else {
-        this.#shown?.controller.abort();
-        this.#shown = next;
-        this.#pending = null;
-        this.overlay.showCheck(bounds, cursor, box, content);
-      }
+      const isFirst = !next.content;
       next.content = content;
+      if (!isFirst) return this.#update(next);
+      stop(this.#shown);
+      this.#shown = next;
+      this.#pending = null;
+      this.overlay.showCheck(bounds, cursor, box, content);
     };
 
     try {
@@ -158,6 +162,10 @@ export class ItemCheck extends EventEmitter {
     return true;
   }
 
+  #update({ content, whatIf }) {
+    this.overlay.updateCheck(whatIf ? { ...content, whatIf } : content);
+  }
+
   #edit() {
     this.#pending?.controller.abort();
     this.#pending = null;
@@ -182,7 +190,7 @@ export class ItemCheck extends EventEmitter {
     const show = (more) => {
       if (signal.aborted) return;
       shown.content = { ...shown.content, ...more };
-      this.overlay.updateCheck(shown.content);
+      this.#update(shown);
     };
     try {
       await this.check.searchEdited(item, edits, { league, dataset, signal, onStep: show });
@@ -191,6 +199,43 @@ export class ItemCheck extends EventEmitter {
       this.log(error.stack);
       show({ isEdited: true, isSearching: false, problem: 'Something went wrong. The log file has the details.' });
     }
+  }
+
+  /** Lists what the player can try out on the item. */
+  showOptions() {
+    if (this.overlay.mode !== 'edit') return;
+    const shown = this.#shown;
+    shown.whatIf = { ...shown.whatIf, options: this.check.optionsFor(shown.item) };
+    this.#update(shown);
+  }
+
+  /** @param alternatives  [{ id, changes }], what the player wants to compare, see PriceCheck.compare() */
+  async compare(alternatives) {
+    if (this.overlay.mode !== 'edit' || !this.settings.get('offersInPanel')) return;
+    const shown = this.#shown;
+    const { item, league, dataset } = shown;
+    shown.comparison?.abort();
+    shown.comparison = new AbortController();
+    const { signal } = shown.comparison;
+    const show = (more) => {
+      if (signal.aborted) return;
+      shown.whatIf = { ...shown.whatIf, ...more };
+      this.#update(shown);
+    };
+    try {
+      await this.check.compare(item, alternatives, { league, dataset, signal, onStep: show });
+    } catch (error) {
+      if (signal.aborted) return;
+      this.log(error.stack);
+      show({ results: alternatives.map(({ id }) => ({ id, isSearching: false, problem: 'Something went wrong. The log file has the details.' })) });
+    }
+  }
+
+  /** Opens the search for one of them. */
+  openAlternative(changes) {
+    if (this.overlay.mode !== 'edit') return;
+    const { item, ...where } = this.#shown;
+    this.#open(this.check.pageWith(item, changes, where));
   }
 
   /** @param edits  what the player put together, or null for the app's own search */
@@ -211,11 +256,17 @@ export class ItemCheck extends EventEmitter {
   }
 
   #open(page) {
-    this.#shown.controller.abort();
+    stop(this.#shown);
     this.#shown = null;
     this.overlay.showOpening();
     this.emit('open', page);
   }
+}
+
+/** Ends all that is still on its way for a look-up. */
+function stop(one) {
+  one?.controller.abort();
+  one?.comparison?.abort();
 }
 
 /** A game that has the screen for itself (exclusive fullscreen) leaves nothing to copy. */

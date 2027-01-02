@@ -21,11 +21,31 @@ function fill(node, props, children) {
   return node;
 }
 
+/**
+ * Gives an element other content, but leaves everything alone that stays the same. A new picture
+ * would be missing for a moment, even if the same one was there before.
+ */
+export function update(parent, ...children) {
+  const wanted = children.filter((child) => child != null && child !== false);
+  wanted.forEach((child, i) => {
+    const old = parent.childNodes[i];
+    if (!old) parent.append(child);
+    else if (typeof child === 'string' || !isAlike(old, child)) old.replaceWith(child);
+    else if (!old.isEqualNode(child)) update(old, ...child.childNodes);
+  });
+  while (parent.childNodes.length > wanted.length) parent.lastChild.remove();
+}
+
+/** Whether two elements are the same apart from what is in them. */
+const isAlike = (a, b) => a.nodeType === Node.ELEMENT_NODE && a.cloneNode(false).isEqualNode(b.cloneNode(false));
+
 /** An image that turns into its own first letter if it can't be loaded. */
 export function icon(url, name, className = 'icon') {
   const fallback = () => h('span', { class: `${className} letter`, 'aria-hidden': 'true' }, name[0]);
   if (!url) return fallback();
-  const image = h('img', { class: className, src: url, alt: '', loading: 'lazy', draggable: 'false' });
+  // There are hundreds of items, but only a few currencies. Those come with the text beside them.
+  const loading = className === 'orb' ? null : 'lazy';
+  const image = h('img', { class: className, src: url, alt: '', loading, draggable: 'false' });
   image.addEventListener('error', () => image.replaceWith(fallback()), { once: true });
   return image;
 }

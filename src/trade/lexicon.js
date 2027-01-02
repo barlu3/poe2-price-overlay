@@ -158,6 +158,12 @@ export class Lexicon {
     return { ...stat, isExact: errors === 0 };
   }
 
+  /** The same for the text of a modifier, such as "# to maximum Mana", and the numbers in it. */
+  statOf(text, values) {
+    const { stats } = this.#stats.get(template(text).key).find((form) => form.text === text);
+    return { text, stats, values, isExact: true };
+  }
+
   /** What can be rolled, if a line says so: [[30, 39]] for "+36(30-39) to maximum Life". Otherwise null. */
   findRanges(line) {
     const text = tellApart(plain(line));

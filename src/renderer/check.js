@@ -1,43 +1,32 @@
-// The panel beside an item's tooltip in the game: what the item is worth, which of its modifiers
-// that depends on, and the latest offers. It is sent again whenever more is known (see
-// price-check.js, which also explains what is sent). editor.js has the same with a search to change.
+// The panel beside an item's tooltip in the game, and how it says what the item is worth. It is sent
+// again whenever more is known (see price-check.js, which also explains what is sent). For anything
+// that can be searched for, editor.js puts the search and the offers below.
 
 import { displayHotkey } from '../shared/hotkey.js';
 import { formatPrice, historyIn, pickUnit, quote } from '../shared/pricing.js';
-import { average, formatAge } from '../trade/estimate.js';
-import { h, icon } from './dom.js';
-import { markets, priceTag, tierTags, trend } from './parts.js';
+import { formatAge } from '../trade/estimate.js';
+import { h, icon, update } from './dom.js';
+import { markets, priceTag, trend } from './parts.js';
 
 const MARGIN = 8; // to the edges of the game's window
 const GLUE = '\u00a0'; // a space that keeps a number and its unit on the same line
 
+/** What the exchange sells, or why there is nothing to say. */
 export function renderCheck(root, view, { dataset }, settings) {
-  const { item, league, traded, kind, page, problem, offers } = view.check;
+  const { item, league, traded, problem } = view.check;
   root.dataset.rarity = item?.rarity ?? 'none';
-  root.replaceChildren(
-    ...[
-      item && title(item),
-      ...(traded ? onExchange(view.check, dataset, settings) : kind ? offTheExchange(view, dataset, settings) : []),
-      !kind && problem && h('p', { class: 'problem' }, problem),
-      page && h('p', { class: 'again' }, ...(view.isOpening ? ['Opening the trade site…'] : [h('kbd', {}, displayHotkey(settings.checkHotkey)), ' again to change the search'])),
-      (traded || kind) && h('p', { class: 'source' }, [sourceOf(view.check), league].filter(Boolean).join(', ')),
-    ].filter(Boolean),
+  update(
+    root,
+    item && title(item),
+    ...(traded ? onExchange(view.check, dataset, settings) : []),
+    problem && h('p', { class: 'problem' }, problem),
+    traded && h('p', { class: 'source' }, `Currency Exchange, ${league}`),
   );
-  // If it is higher than the game, the dearest offers give way. Below them is how to see all.
-  for (let count = offers?.length - 1; count > 0 && root.offsetHeight > view.area.height - 2 * MARGIN; count--) {
-    root.querySelector('.offers').replaceWith(latest(view.check, count));
-  }
   place(root, view);
 }
 
 export function title({ name, type }) {
   return h('div', { class: 'title' }, h('h1', {}, name ?? type), name && type && h('p', {}, type));
-}
-
-function sourceOf({ traded, value, closest, seen }) {
-  if (traded) return 'Currency Exchange';
-  if (value || closest) return 'Instant buyouts';
-  return seen.length ? 'poe2scout' : null;
 }
 
 function onExchange({ item, traded }, dataset, { reference }) {
@@ -53,25 +42,6 @@ function onExchange({ item, traded }, dataset, { reference }) {
   ];
 }
 
-function offTheExchange({ check, isOpening }, dataset, settings) {
-  const { item, kind, seen, offers, isShort, problem } = check;
-  const { reference } = settings;
-  const isSearching = check.isSearching && !isOpening; // opening the site ends the app's own search
-  const one = item.candidates ? null : seen[0];
-  return [
-    ...headline({ check, isOpening }, dataset, settings),
-    problem && h('p', { class: 'problem' }, problem),
-    aboutRefusal(check, settings, ' twice'),
-    isSearching && note('Searching the trade site…'),
-    ...(kind === 'rolls' ? rolls(check, one, dataset, reference) : kind === 'similar' ? modifiers(check) : []),
-    kind !== 'same' && item.unread.length > 0 && note(`Not counted, as this app doesn’t know it: ${item.unread.map((text) => `“${text}”`).join(', ')}`),
-    !settings.offersInPanel && kind !== 'same' && note(`No estimate${kind === 'rolls' ? ' for these rolls' : ''}, because live offers are off. The settings say why (${displayHotkey(settings.hotkey)} twice).`),
-    offers?.length ? latest(check) : one && !isSearching && listOf('Cheapest offer each day', daily(one, dataset, reference)),
-    isShort && note('The trade site allows only so many searches at a time. In a few minutes this can be more exact.'),
-    item.candidates && listOf('It can be one of these', possible(item.candidates, seen, dataset, reference)),
-  ];
-}
-
 /** What to do if the trade site refuses even small searches. "times" is how often to press the key for the table. */
 export function aboutRefusal({ isRefused }, { hotkey, isSignedIn }, times) {
   if (!isRefused) return null;
@@ -84,14 +54,13 @@ export function aboutRefusal({ isRefused }, { hotkey, isSignedIn }, times) {
 }
 
 /** The value as far as it is known, or why it isn't. */
-export function headline({ check, isOpening }, dataset, { reference }) {
-  const { item, kind, seen, total, value, isSearching } = check;
+export function headline(check, isSearching, dataset, { reference }) {
+  const { item, kind, seen, total, value } = check;
   const one = item.candidates ? null : seen[0];
-  const isDone = !isSearching || isOpening;
-  const isUnknown = !one && kind !== 'similar' && !item.candidates && total === undefined;
+  const isUnknown = !isSearching && !one && kind !== 'similar' && !item.candidates && total === undefined;
   let known = one ? asSeen(item, one, dataset, reference) : [];
   if (value) known = asEstimated(check, dataset, reference);
-  else if (total === 0 && isDone) known = withoutMatch(check, dataset, reference);
+  else if (total === 0 && !isSearching) known = withoutMatch(check, dataset, reference);
   return [
     ...known,
     isUnknown && note(item.rarity === 'unique' ? 'poe2scout has no price for this one.' : 'No list has prices for this kind of item.'),
@@ -119,21 +88,9 @@ export function demandFor({ kind, isEdited, demand, total, isAbout, fresh }) {
     { class: 'demand' },
     h('h2', {}, 'Demand: ', h('span', { class: level ?? '' }, level ?? 'unclear')),
     note(grounds),
-    // The panel with the search says that itself.
+    // For the player's own search, the panel says that itself.
     !isEdited && note(`${isAbout ? 'About ' : ''}${total.toLocaleString('en-US')}${matches} on sale${fresh === undefined ? '' : `, ${fresh || 'none'} since yesterday`}`),
   );
-}
-
-/** So many of the cheapest offers, the newest first. If hardly any match, the closest ones, the best first. */
-function latest({ kind, sample, offers }, count = offers.length) {
-  const shown = offers.slice(0, count);
-  if (sample !== 'closest') shown.sort((a, b) => b.listedAt - a.listedAt);
-  const what = kind === 'same' ? 'offers' : 'matches';
-  const headings = { all: `All ${what}`, today: kind === 'same' ? 'Cheapest since yesterday' : 'Cheapest matches since yesterday', cheapest: `Cheapest ${what}`, closest: 'Closest offers' };
-  const heading = headings[sample === 'all' && count < offers.length ? 'cheapest' : sample];
-  const list = listOf(heading, shown.map((offer) => offered(offer, kind)), kind !== 'same' && 'compared');
-  list.className = 'offers';
-  return list;
 }
 
 /** The price poe2scout has for a unique, which is that of a single offer. */
@@ -215,39 +172,6 @@ function rangeOf({ low, high }, dataset, reference) {
   return from.join() === to.join() ? to.join(GLUE) : `${from[1] === to[1] ? from[0] : from.join(GLUE)} to ${to.join(GLUE)}`;
 }
 
-/** Where each roll of a unique is between the worst and the best. */
-function rolls({ traits, total }, one, dataset, reference) {
-  const rows = traits.map(({ words, place }) => [h('span', {}, words), when(percent(place)), h('meter', { value: place })]);
-  const overall = rows.length > 1 ? `: ${percent(average(traits.map(({ place }) => place)))}` : '';
-  return [
-    listOf(`How well it rolled${overall}`, rows, 'rolls'),
-    total !== undefined && one && note('With any rolls from ', priceTag(one.price, pickUnit(one.price, dataset.refs, reference))),
-  ];
-}
-
-/**
- * What a rare or magic item rolled, with the tiers, and what of it the price depends on. The player
- * should be able to judge the comparison.
- */
-function modifiers({ item, mods, traits, basis, total }) {
-  const hasValue = traits.some(({ weight }) => weight > 0);
-  const count = hasValue ? (total ? basis.count : traits.filter(({ weight }) => weight >= 1).length || 1) : 0;
-  const isMinor = ({ trait }) => trait < 0 || trait >= count;
-  const hasTiers = mods.some(({ tiers }) => tiers.length > 0); // relics, for example, have none
-  const [intro, what] = total === undefined ? ['The price depends on', 'words'] : ['A match has at least', 'least'];
-  return [
-    mods.length > 0 &&
-      h(
-        'section',
-        { class: 'modifiers' },
-        h('h2', {}, 'Modifiers'),
-        h('ul', {}, ...mods.map((mod) => h('li', { class: isMinor(mod) && 'minor' }, hasTiers && tierTags(mod.tiers), h('span', {}, mod.words)))),
-      ),
-    hasValue && h('p', { class: 'note grounds' }, `${intro}: ${traits.slice(0, count).map((trait) => trait[what]).join(', ')}`),
-    !hasValue && !item.unread.length && note('As far as this app knows, nobody pays more for any of its modifiers.'),
-  ];
-}
-
 export const note = (...content) => h('p', { class: 'note' }, ...content);
 
 export const percent = (share) => `${Math.round(share * 100)}%`;
@@ -255,11 +179,6 @@ export const percent = (share) => `${Math.round(share * 100)}%`;
 /** @param rows  a list of columns for each. More than two need a class that says how wide they are */
 export function listOf(heading, rows, className) {
   return h('section', {}, h('h2', {}, heading), h('ol', { class: className }, ...rows.map((columns) => h('li', {}, ...columns))));
-}
-
-function offered({ amount, name, picture, listedAt, match }, kind) {
-  const age = formatAge(Date.now() - listedAt);
-  return [amountTag(amount, name, picture), kind !== 'same' && when(comparison(match, kind)), when(age === 'just now' ? age : `${age} ago`)];
 }
 
 /** Only what an offer has, and not whether it is "better". That depends on what somebody needs. */
@@ -275,7 +194,8 @@ export function daily(unique, dataset, reference) {
   return days.map(({ price, stepsAgo }) => [amountTag(price, unit.short, unit.icon), when(['today', 'yesterday'][stepsAgo] ?? `${stepsAgo} days ago`)]);
 }
 
-function possible(names, seen, dataset, reference) {
+/** What an unidentified unique can be. */
+export function possible(names, seen, dataset, reference) {
   const others = names.filter((name) => !seen.some((unique) => unique.name === name));
   return [
     ...seen.map(({ name, price }) => [name, priceTag(price, pickUnit(price, dataset.refs, reference))]),
@@ -289,8 +209,14 @@ export function amountTag(amount, name, picture) {
   return h('span', { class: 'price-tag' }, h('b', {}, formatPrice(amount)), icon(picture, name, 'orb'), h('span', { class: 'currency' }, name));
 }
 
-/** Beside the tooltip, on the side with more room. */
-export function place(root, { box, at, area }) {
+/**
+ * Beside the tooltip, on the side with more room.
+ * @param needs  how high it can still become. It should have room for that from the start, as it
+ *               would jump up later
+ * @param top    where it was before, if that has to stay or go up
+ * @returns where its upper edge is now
+ */
+export function place(root, { box, at, area }, { needs = 0, top = Infinity } = {}) {
   const { width, height } = root.getBoundingClientRect();
   const gap = 10;
   // Without a tooltip, keep clear of the cursor instead.
@@ -298,5 +224,7 @@ export function place(root, { box, at, area }) {
   const isRight = area.width - (x + across) >= x;
   const left = isRight ? x + across + gap : x - gap - width;
   root.style.left = `${Math.min(Math.max(left, MARGIN), area.width - width - MARGIN)}px`;
-  root.style.top = `${Math.max(Math.min(y, area.height - height - MARGIN), MARGIN)}px`;
+  const now = Math.max(Math.min(y, top, area.height - Math.max(height, needs) - MARGIN), MARGIN);
+  root.style.top = `${now}px`;
+  return now;
 }

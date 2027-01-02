@@ -41,17 +41,17 @@ test('never exceeds any of the announced limits, whatever the pace', () => {
   }
 });
 
-test('leaves one request for the player’s browser, and half of them if it isn’t an important one', () => {
+test('leaves one request for the player’s browser, and more if it isn’t an important one', () => {
   const { allowance } = setUp();
-  const isFree = (isExtra) => allowance.waitFor({ isExtra }) === 0;
+  const isFree = (share) => allowance.waitFor({ share }) === 0;
   const seen = [];
   allowance.use();
   allowance.learn(limits('1:10:0', '5:10:60'));
   for (let used = 1; used <= 4; used++) {
-    seen.push([used, isFree(false), isFree(true)]);
+    seen.push([used, isFree(1), isFree(0.75), isFree(0.5)]);
     allowance.use();
   }
-  assert.deepEqual(seen, [[1, true, true], [2, true, true], [3, true, false], [4, false, false]]);
+  assert.deepEqual(seen, [[1, true, true, true], [2, true, true, true], [3, true, true, false], [4, false, false, false]]);
 });
 
 test('a limit of a single request leaves nothing for others, but doesn’t stop the app', () => {
@@ -60,7 +60,19 @@ test('a limit of a single request leaves nothing for others, but doesn’t stop 
   allowance.learn(limits('1:10:0', '1:10:60'));
   assert.ok(allowance.waitFor() > 9_000);
   clock.now += 11_000;
-  assert.deepEqual([allowance.waitFor(), allowance.waitFor({ isExtra: true })], [0, 0]);
+  assert.deepEqual([allowance.waitFor(), allowance.waitFor({ share: 0.1 })], [0, 0]);
+});
+
+test('says when an answer arrives, as it may allow more', async () => {
+  const { allowance } = setUp();
+  allowance.use();
+  const answers = [];
+  const waiting = [1, 2].map((name) => allowance.learned().then(() => answers.push(name)));
+  await Promise.resolve();
+  assert.deepEqual(answers, []);
+  allowance.learn(limits('1:10:0,1:60:0'));
+  await Promise.all(waiting);
+  assert.deepEqual(answers, [1, 2]);
 });
 
 test('counts requests it did not send itself', () => {

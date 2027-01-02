@@ -63,22 +63,71 @@ test('leaves out an extra search when they are running out', async (t) => {
   const { site, mock } = await setUp(t);
   Object.assign(mock, { rule: '100:60:60', state: '60:60:0' });
   assert.ok(await site.search(LEAGUE, QUERY));
-  assert.equal(await site.search(LEAGUE, { ...QUERY, name: 'another' }, { isExtra: true }), null);
+  assert.equal(await site.search(LEAGUE, { ...QUERY, name: 'another' }, { share: 0.5 }), null);
   assert.ok(await site.search(LEAGUE, { ...QUERY, name: 'another' }));
   assert.equal(mock.requests.length, 2);
-  assert.ok(await site.search(LEAGUE, QUERY, { isExtra: true }), 'what is already known costs nothing');
+  assert.ok(await site.search(LEAGUE, QUERY, { share: 0.5 }), 'what is already known costs nothing');
 });
 
-test('waits for its turn if that takes only seconds', async () => {
+/** A site that allows five requests in ten seconds, and when they were sent. Waiting hardly takes time. */
+function onClock({ pause = async () => {}, nap = () => new Promise((resolve) => setTimeout(resolve, 20)) } = {}) {
   const clock = { now: 0, sent: [] };
-  const answer = () => {
+  const answer = async () => {
     clock.sent.push(clock.now);
     const used = clock.sent.filter((time) => time > clock.now - 10_000).length;
+    await pause();
     return Response.json({ id: 'q', result: [], total: 0 }, { headers: { 'X-Rate-Limit-Rules': 'Ip', 'X-Rate-Limit-Ip': '5:10:60', 'X-Rate-Limit-Ip-State': `${used}:10:0` } });
   };
-  const site = new TradeSite({ fetch: async () => answer(), base: 'http://mock', now: () => clock.now, sleep: async (ms) => { clock.now += ms; } });
-  for (let i = 0; i < 4; i++) assert.ok(await site.search(LEAGUE, { i }, { isExtra: i > 0 }));
-  assert.deepEqual(clock.sent, [0, 0, 0, 11_000], 'three at once, as two of the five are kept for others');
+  const sleep = async (ms, _, { signal }) => {
+    const end = clock.now + ms;
+    await nap();
+    if (!signal.aborted) clock.now = Math.max(clock.now, end);
+  };
+  return { clock, site: new TradeSite({ fetch: answer, base: 'http://mock', now: () => clock.now, sleep }) };
+}
+
+test('waits for its turn if that takes only seconds', async () => {
+  const { clock, site } = onClock();
+  for (let i = 0; i < 5; i++) assert.ok(await site.search(LEAGUE, { i }));
+  assert.deepEqual(clock.sent, [0, 0, 0, 0, 11_000], 'one of the five is kept for the browser');
+});
+
+test('reads the offers around any place in the list', async (t) => {
+  const { site } = await setUp(t, { offers: () => Array.from({ length: 25 }, (_, i) => ({ amount: 1 + i, currency: 'exalted', minutes: 1 })) });
+  const found = await site.search(LEAGUE, QUERY);
+  const from = async (place) => (await site.offers(found, { from: place })).map(({ amount }) => amount);
+  assert.deepEqual(await from(7), [8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
+  assert.deepEqual(await from(20), [21, 22, 23, 24, 25]);
+});
+
+test('never waits with a search that is only nice to have', async () => {
+  const { clock, site } = onClock();
+  const found = [];
+  for (let i = 0; i < 5; i++) found.push(Boolean(await site.search(LEAGUE, { i }, { share: 0.5 })));
+  assert.deepEqual([found, clock.now], [[true, true, true, false, false], 0]);
+});
+
+test('requests that wait at the same time don’t all take the same turn', async () => {
+  const { clock, site } = onClock();
+  await site.search(LEAGUE, {}); // what the site allows is known after the first answer
+  await Promise.all([1, 2, 3, 4, 5].map((i) => site.search(LEAGUE, { i })));
+  assert.deepEqual(clock.sent, [0, 0, 0, 0, 11_000, 11_000]);
+});
+
+test('the first answer lets the others go at once, also those that are only nice to have', async () => {
+  const after = (ms) => () => new Promise((resolve) => setTimeout(resolve, ms));
+  const { clock, site } = onClock({ pause: after(20), nap: after(100) });
+  await Promise.all([1, 1, 0.5].map((share, i) => site.search(LEAGUE, { i }, { share })));
+  assert.deepEqual(clock.sent, [0, 0, 0]);
+});
+
+test('without room for more offers, there are none', async (t) => {
+  const { site, mock } = await setUp(t, { offers: () => Array.from({ length: 13 }, (_, i) => ({ amount: 1 + i, currency: 'exalted', minutes: 1 })) });
+  Object.assign(mock, { rule: '100:60:60', state: '60:60:0' });
+  const found = await site.search(LEAGUE, QUERY);
+  assert.equal((await site.offers(found)).length, 10);
+  assert.deepEqual(await site.offers(found, { part: 1, share: 0.5 }), []);
+  assert.equal((await site.offers(found, { part: 1 })).length, 3, 'asked again, as that wasn’t an answer');
 });
 
 /** A site that gives this answer to everything, and what the log then says. */

@@ -43,18 +43,20 @@ export class TradeSite {
 
   /**
    * Searches for offers, cheapest first.
-   * @param isExtra  for a search that is only nice to have. If the site allows too few for that,
-   *                 it is left out
+   * @param share  less than 1 for a search that is only nice to have, see allowance.js. If it can't go
+   *               out at once, it is left out: nobody should have to wait for that
    * @returns { id, ids, total }, or null if it was left out
    * @throws TooComplexError if the site wants it to ask for less
    */
-  search(league, query, { signal, isExtra = false } = {}) {
+  search(league, query, { signal, share } = {}) {
     return this.#cached(JSON.stringify([league, query]), async () => {
-      if (isExtra && !(await this.#makeRoom(this.#searches, { signal, isExtra }))) return null;
-      const { id, result, total, complexity } = await this.#send(this.#searches, `/api/trade2/search/${REALM}/${encodeURIComponent(league)}`, {
+      const answer = await this.#send(this.#searches, `/api/trade2/search/${REALM}/${encodeURIComponent(league)}`, {
         body: { query, sort: { price: 'asc' } },
         signal,
+        share,
       });
+      if (!answer) return null;
+      const { id, result, total, complexity } = answer;
       if (!Array.isArray(result) || !(total >= 0)) throw this.#unreadable({ id, result, total });
       return { id, ids: result, total, complexity };
     });
@@ -62,13 +64,17 @@ export class TradeSite {
 
   /**
    * Ten offers of a search result, see readOffer(). Fewer if some were sold in the meantime.
-   * @param part  0 for the ten cheapest, 1 for the next ten, and so on
+   * @param part   0 for the ten cheapest, 1 for the next ten, and so on
+   * @param from   the place of the first one, if they are to start anywhere else
+   * @param share  as above. Without room for these, there are none
    */
-  offers({ id, ids }, { part = 0, signal } = {}) {
-    const wanted = ids.slice(part * PER_REQUEST, (part + 1) * PER_REQUEST);
+  offers({ id, ids }, { part = 0, from = part * PER_REQUEST, signal, share } = {}) {
+    const wanted = ids.slice(from, from + PER_REQUEST);
     if (!wanted.length) return Promise.resolve([]);
-    return this.#cached(wanted.join(), async () => {
-      const { result } = await this.#send(this.#fetches, `/api/trade2/fetch/${wanted.join(',')}?query=${id}&realm=${REALM}`, { signal });
+    const answer = this.#cached(wanted.join(), async () => {
+      const sent = await this.#send(this.#fetches, `/api/trade2/fetch/${wanted.join(',')}?query=${id}&realm=${REALM}`, { signal, share });
+      if (!sent) return null;
+      const { result } = sent;
       if (!Array.isArray(result)) throw this.#unreadable({ result });
       const offers = [];
       let trouble = null;
@@ -84,6 +90,7 @@ export class TradeSite {
       if (trouble && !offers.length) throw trouble;
       return offers;
     });
+    return answer.then((offers) => offers ?? []);
   }
 
   async #cached(key, load) {
@@ -95,19 +102,29 @@ export class TradeSite {
     return answer;
   }
 
-  /** Waits until the next request may go out. Returns false at once if that would take too long. */
-  async #makeRoom(allowance, { signal, isExtra }) {
-    for (let wait; (wait = allowance.waitFor({ isExtra })) > 0; ) {
-      if (wait > PATIENCE) return false;
-      await this.sleep(wait, undefined, { signal });
+  /**
+   * Waits for its turn, and takes it. That has to happen in one go, as others may be waiting too.
+   * @returns whether it got one. False at once if that would take too long
+   */
+  async #makeRoom(allowance, { signal, share = 1 }) {
+    for (let wait; (wait = allowance.waitFor({ share })) > 0; ) {
+      // Before the first answer, nobody knows yet whether there is room for it.
+      if (wait > PATIENCE || (share < 1 && allowance.isKnown)) return false;
+      const over = new AbortController();
+      await Promise.race([this.sleep(wait, undefined, { signal: signal ? AbortSignal.any([signal, over.signal]) : over.signal }), allowance.learned()]);
+      over.abort();
     }
+    signal?.throwIfAborted();
+    allowance.use();
     return true;
   }
 
-  async #send(allowance, address, { body, signal } = {}) {
-    if (!(await this.#makeRoom(allowance, { signal }))) throw busy(allowance.waitFor());
-    signal?.throwIfAborted();
-    allowance.use();
+  /** @returns the answer, or null if it is only nice to have and there is no room for it */
+  async #send(allowance, address, { body, signal, share } = {}) {
+    if (!(await this.#makeRoom(allowance, { signal, share }))) {
+      if (share < 1) return null;
+      throw busy(allowance.waitFor());
+    }
 
     let response;
     try {

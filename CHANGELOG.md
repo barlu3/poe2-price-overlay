@@ -3,6 +3,14 @@
 What is new in each version. A release takes its text from here, where every line break counts, so
 the points below stay on one line each.
 
+## 1.10.0
+
+- **What if…** in the item panel: add modifiers, change rolls or remove some, and compare what the item would sell for. For example with each of the three modifiers that a desecration offers. It needs **Estimates from live offers**. Without them, it opens a search for each one in your browser.
+- The panel, card and table appear without flickering. The app's window now stays over the game for as long as the game is in front, invisible and without taking any clicks, instead of being shown and hidden with every key press.
+- The second press no longer changes how the panel looks. All of it stays where it was and only starts to take clicks.
+- Values settle sooner. The app no longer waits for the trade site's limit only to make a value a little more exact, loads the offers at the same time instead of one part after the other, and needs fewer searches for each item.
+- Fixed: if the second key press came while the app was still searching, your changes to the search could get lost. The fields showed them, but **Search** and **Open trade site** still used the old numbers.
+
 ## 1.9.1
 
 - The second press on an item no longer closes the panel and opens it again when the mouse has moved a little. The panel now stays on the screen and becomes the one that takes clicks. This needs Windows 10 version 2004 or newer.

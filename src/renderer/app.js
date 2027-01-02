@@ -1,6 +1,6 @@
 // The page inside the overlay window: the price table and everything around it.
-// The two things shown beside an item are in card.js (exchange price) and check.js (value of any
-// item). Messages to and from the main process go through `bridge`.
+// The two things shown beside an item are in card.js (exchange price), and in check.js and editor.js
+// (value of any item). Messages to and from the main process go through `bridge`.
 
 import { displayHotkey, hotkeyFromEvent, hotkeyProblem } from '../shared/hotkey.js';
 import { explainMissing, findItem, formatPrice, formatRate, priceIn, quote, searchItems } from '../shared/pricing.js';
@@ -39,11 +39,7 @@ bridge.on('view', (next) => {
   document.body.dataset.mode = view.mode;
   hideTip();
   closePopovers();
-  if (view.mode !== 'edit') {
-    hideOffer();
-    // Nothing of it may still be there for the next item.
-    $('check').querySelector('.editor')?.remove();
-  }
+  if (view.mode !== 'edit') hideOffer();
   if (view.mode === 'hidden') {
     // Two frames later the now empty page has been painted and the window may disappear.
     requestAnimationFrame(() => requestAnimationFrame(() => bridge.send('blank')));
@@ -67,8 +63,7 @@ function openTable(item) {
 
 function render() {
   if (view.mode === 'card') return renderCard($('card'), view, data, settings);
-  if (view.mode === 'check') return renderCheck($('check'), view, data, settings);
-  if (view.mode === 'edit') return renderEditor($('check'), view, data, settings);
+  if (view.mode === 'check' || view.mode === 'edit') return (view.check.page ? renderEditor : renderCheck)($('check'), view, data, settings);
   if (view.mode !== 'table') return;
 
   const focused = document.activeElement.id;

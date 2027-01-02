@@ -49,6 +49,7 @@ tools that build the installer, not in the app.
 | **Ctrl+D** again | The panel stays open and takes clicks: choose the modifiers, change their rolls, search |
 | **Ctrl+D** once more | Your browser opens the trade site with that search, cheapest first |
 | A click on an offer in the panel | It stays open beside the panel, with the way to its seller's hideout |
+| **What if…** in the panel | What the item would sell for with [other modifiers](#what-if) |
 | **Ctrl+G** over an item | Small price card next to the cursor. Clicks still go to the game |
 | **Ctrl+G** again | Full table with that item and its stack size filled in |
 | **Ctrl+G** over nothing | Full table, ready to search |
@@ -156,6 +157,41 @@ no replacement for one with 96% resistances, although somebody else may pay more
 If the trade site in your browser calls a search too complex, sign in there. It allows bigger searches
 then. When that happens to the panel, the app asks for less and checks the rest itself. It goes
 through up to 50 of the cheapest offers and shows those that have what you asked for.
+
+### What if
+
+You can try out changes to a rare or magic item before you make them in the game. Say a desecration
+offers you three modifiers, and you can take only one:
+
+1. Press **Ctrl+D** twice on the item and click **What if…**.
+2. Type a part of the first modifier, such as `chaos res`, and press Enter. Do the same with the other
+   two. Each gets a row of its own, and there is room for four.
+3. Set the numbers that you see in the game. The arrows go to the next better or worse tier, and you can
+   type any number.
+4. Press Enter or click **Compare**. Each row then says what the item would sell for, and how much more
+   or less than now that is.
+
+- **Change a roll** and **Remove one** do the same for what is on the item already.
+- **and…** changes something else in the same row. A modifier can only be added where there is a free
+  prefix or suffix. If there is none, add what it would replace with **Remove one**. The row says so if
+  the app is certain that there is no room.
+- The list has what this kind of item can roll at its level, and what only a desecration gives.
+  Modifiers from essences, runes and corruptions are missing.
+- Comparing needs [live offers](#estimates-from-live-offers-off-by-default). Without them, **trade
+  site** opens a search for each row in your browser.
+
+**How it compares:** it doesn't estimate each item by itself. Such a value is often off by more than a
+single modifier adds. Instead it takes a few hundred items that have the most important things in
+common with yours, and looks at how much more those with the modifier cost than all of them. Example: if
+that is three times as much, and your item is worth 50 Exalted Orbs, the row says 150.
+
+With three random modifiers on made-up markets, the one that looked best really was the best in 7 of 10
+cases. It was worth 92% of the best one on average, and one picked at random 67%. So it helps, but it
+is no promise:
+
+- Less than 10% apart is too close to tell, and the app says so.
+- The app doesn't count what the crafting costs, or how likely it is to work.
+- Which modifiers go well together shows only as far as offers like yours have them.
 
 ### Going to a seller's hideout
 
@@ -267,9 +303,10 @@ same way, but that is no permission. One player who used it
 GGG. **Turn it on only if you accept that risk for your account.**
 
 The site also allows only so many searches in a few minutes, probably counted together with those in
-your browser. A look-up takes one to four of them, which is enough for about ten items in five
-minutes. The app keeps count, leaves out the less important searches when they run low, and says so if
-you have to wait. Looking at the same item again within five minutes costs nothing.
+your browser. A look-up takes one to three of them, and comparing three modifiers about four. That is
+enough for about 15 items in five minutes. The app keeps count, leaves out the less important searches
+when they run low, and says so if you have to wait. Looking at the same item again within five minutes
+costs nothing.
 
 #### When the site finds a search too complex
 
@@ -374,6 +411,9 @@ itself when you hover something.
 when it gets Ctrl+C. The app sends that once, reads the clipboard, and puts your own text back. An
 image or file you had copied is replaced, as it would be by pressing Ctrl+C yourself.
 
+The app's window lies over the game for as long as the game is in front, also when nothing is shown.
+It is invisible then, and all clicks go to the game. Opening it with each key press would flicker.
+
 The app never touches the game's memory or its files.
 
 GGG permits programs that run independently of the game and keep to its rules, but it doesn't
@@ -405,7 +445,7 @@ src/main/      Electron main process
   settings.js
 src/reader/    from a picture of the game to the lines of an item's description
 src/trade/     from those lines to an item, its tiers, what its price depends on, searches for
-               similar ones on the trade site, and its value
+               similar ones on the trade site, and its value, also with other modifiers
 src/renderer/  the page inside the overlay's window
 src/shared/    logic used on both sides
 assets/        among others the letter reader (reader.bin), all item names (names.json), and what each
