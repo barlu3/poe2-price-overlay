@@ -56,9 +56,10 @@ export function renderEditor(root, view, data, settings) {
       h('p', { class: 'again' }),
     );
   }
-  if (!isTouched) edits = structuredClone(check.search.edits);
   if (formKey() !== shownForm) {
     shownForm = formKey();
+    // What the player enters goes into this very object, so it can only be replaced along with the form.
+    if (!isTouched) edits = structuredClone(check.search.edits);
     renderForm(root.querySelector('.asked'), check);
   }
   if (isTrying) renderWhatIf(root.querySelector('.whatif'), view, data, settings, { onBack: leaveWhatIf, onResize: settle });
@@ -80,7 +81,7 @@ function settle() {
 /** What the form depends on. Once the player has changed something, it is only rebuilt for them. */
 function formKey() {
   const { view, settings } = latest;
-  return JSON.stringify([isTouched ? 'mine' : edits, settings.offersInPanel, view.check.search.filters]);
+  return JSON.stringify([isTouched ? 'mine' : view.check.search.edits, settings.offersInPanel, view.check.search.filters]);
 }
 
 function changed({ rebuild = false } = {}) {

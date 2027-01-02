@@ -67,12 +67,16 @@ function show(name) {
 
 /** What the list shows, as far as it has all the words that the player typed. */
 function entries() {
+  if (isFull()) return [];
   const { options } = latest.view.check.whatIf ?? {};
   const words = typed.toLowerCase().split(/\s+/).filter(Boolean);
   const textOf = ({ words: text, affixes, isDesecrated }) => `${text} ${affixes.join(' ')} ${isDesecrated ? 'desecrated' : ''}`.toLowerCase();
   const all = options ? (kind === 'with' ? options.more : options.own) : [];
   return all.filter((option) => (kind !== 'roll' || option.values.flat().length > 0) && words.every((word) => textOf(option).includes(word)));
 }
+
+/** Whether there is no place for another alternative. */
+const isFull = () => alternatives.length === MOST && !extended;
 
 function renderList() {
   const { root, view } = latest;
@@ -110,6 +114,7 @@ function renderList() {
 }
 
 function whyEmpty({ options }) {
+  if (isFull()) return `${MOST} at a time is the most. Remove one with ✕ to try another.`;
   if (!options) return 'This app has no list of modifiers for this kind of item.';
   return kind === 'with' ? 'Nothing like that can be added to this item.' : 'The item has nothing like that.';
 }
@@ -119,10 +124,10 @@ function chooseByKey(event) {
   const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
   if (step) at = Math.min(Math.max(at + step, 0), list.length - 1);
   // With nothing typed, Enter compares.
-  else if (event.key === 'Enter' && typed.trim() && list[at]) choose(list[at]);
-  else return;
+  else if (event.key !== 'Enter' || !typed.trim()) return;
   event.preventDefault();
   if (step) renderList();
+  else if (list[at]) choose(list[at]);
 }
 
 function choose(option) {
@@ -132,7 +137,7 @@ function choose(option) {
     // The last choice counts, such as removing a modifier instead of changing its roll.
     extended.parts = [...extended.parts.filter((other) => !isSame(other)), part];
     touch(extended);
-  } else if (alternatives.length < MOST) alternatives.push({ id: ++lastId, parts: [part] });
+  } else alternatives.push({ id: ++lastId, parts: [part] });
   [typed, at, extended] = ['', 0, null];
   renderAll();
 }
