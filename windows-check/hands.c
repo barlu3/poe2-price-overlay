@@ -66,6 +66,19 @@ static DWORD WINAPI filming(void *unused) {
   }
   free(now); DeleteDC(dc); DeleteObject(b); ReleaseDC(NULL, screen); return 0;
 }
+// Watches up to 4 points of the screen as fast as it can, and notes each change of their colours.
+static struct { POINT at[4]; int points; volatile int on; int looks, count; double when[4000], gap; unsigned colour[4000][4]; HANDLE thread; } eye;
+static DWORD WINAPI watching(void *unused) {
+  (void)unused; SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST); HDC screen = GetDC(NULL), dc = CreateCompatibleDC(screen); BITMAPINFO info = { .bmiHeader = { sizeof(BITMAPINFOHEADER), 4, -1, 1, 32, BI_RGB } };
+  unsigned *bits; HBITMAP b = CreateDIBSection(screen, &info, DIB_RGB_COLORS, (void **)&bits, NULL, 0); SelectObject(dc, b); double last = seconds();
+  while (eye.on) {
+    for (int i = 0; i < eye.points; i++) BitBlt(dc, i, 0, 1, 1, screen, eye.at[i].x, eye.at[i].y, SRCCOPY | CAPTUREBLT);
+    GdiFlush(); double at = seconds(); if (at - last > eye.gap) eye.gap = at - last; last = at; eye.looks++;
+    int isNew = !eye.count; for (int i = 0; i < eye.points; i++) isNew |= !isNew && (bits[i] & 0xffffff) != eye.colour[eye.count - 1][i];
+    if (isNew && eye.count < 4000) { eye.when[eye.count] = at; for (int i = 0; i < eye.points; i++) eye.colour[eye.count][i] = bits[i] & 0xffffff; eye.count++; }
+  }
+  DeleteDC(dc); DeleteObject(b); ReleaseDC(NULL, screen); return 0;
+}
 int main(void) {
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   ULONG_PTR token; GpStart start = { 1, NULL, FALSE, FALSE }; GdiplusStartup(&token, &start, NULL);
@@ -88,6 +101,8 @@ int main(void) {
         printf(" %.1f/%.3f", film.at[i], (double)dark / (w * h));
       }
     }
+    else if (!strcmp(word, "watch")) { timeBeginPeriod(1); eye.points = 2; eye.at[0] = (POINT){ a, b }; eye.at[1] = (POINT){ c, d }; eye.count = eye.looks = 0; eye.gap = 0; eye.on = 1; eye.thread = CreateThread(NULL, 0, watching, NULL, 0, NULL); }
+    else if (!strcmp(word, "seen")) { eye.on = 0; WaitForSingleObject(eye.thread, INFINITE); printf("%d %.1f", eye.looks, eye.gap); for (int i = 0; i < eye.count; i++) printf(" %.2f/%06x/%06x", eye.when[i], eye.colour[i][0], eye.colour[i][1]); }
     else if (!strcmp(word, "front")) { char t[600]; title(GetForegroundWindow(), t, sizeof t); printf("%s", t); }
     else if (!strcmp(word, "windows")) EnumWindows(list, 0); // topmost first
     else if (!strcmp(word, "fill")) printf("%.3f", fill(a, b, c, d, red, green, blue));

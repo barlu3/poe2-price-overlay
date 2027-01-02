@@ -1,0 +1,26 @@
+# Temporary: what each window call does to the screen.
+name: Film the overlay on Windows
+on:
+  push:
+    branches: [windows-check]
+permissions:
+  contents: read
+jobs:
+  film:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Compile
+        shell: bash
+        run: |
+          cd windows-check
+          gcc -O2 game.c -o game.exe -lgdi32 -lgdiplus -mwindows
+          gcc -O2 hands.c -o hands.exe -lgdi32 -lgdiplus -ldwmapi -lshcore -lwinmm
+          cd ..; ls node_modules/electron/dist/electron.exe || node node_modules/electron/install.js
+      - run: node_modules/electron/dist/electron.exe windows-check/calls.mjs | Out-String -Stream
