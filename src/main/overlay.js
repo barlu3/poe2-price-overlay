@@ -80,6 +80,11 @@ export class Overlay extends EventEmitter {
       if (this.takesFocus) this.hide();
     });
 
+    this.window.on('closed', () => {
+      clearInterval(this.#leash);
+      clearTimeout(this.#leaving);
+    });
+
     this.window.webContents.on('before-input-event', (_event, { type, key }) => {
       if (type === 'keyUp' && ['Control', 'Shift', 'Alt'].includes(key)) this.emit('modifierUp');
     });
@@ -119,7 +124,7 @@ export class Overlay extends EventEmitter {
   /** Where it belongs while there is nothing in it. */
   #rest() {
     clearTimeout(this.#leaving);
-    if (this.mode !== 'hidden') return;
+    if (this.mode !== 'hidden' || this.window.isDestroyed()) return;
     if (this.#home) {
       this.#place(this.#home);
       this.#appear();

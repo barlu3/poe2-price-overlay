@@ -19,9 +19,9 @@ import { EventEmitter } from 'node:events';
 import { isDeepStrictEqual } from 'node:util';
 import { cutOut, isStillThere } from './patch.js';
 
-// A hand resting on the mouse moves it a little. The smallest slots in the game, those of a quad
-// tab, are more than 20 pixels wide on a screen with 1080 lines.
-const STILL = 6;
+// A hand resting on the mouse moves it a little. That is less than half of the smallest slots in the
+// game, those of a quad tab, which are 26 pixels wide on a screen with 1080 lines.
+const STILL = 12;
 const STILL_LINES = 1080;
 
 /**

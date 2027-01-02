@@ -1,0 +1,29 @@
+# Temporary: builds the app, installs it on a real Windows machine and uses it there.
+name: Check the installer on Windows
+on:
+  push:
+    branches: [windows-check]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      # Without compression, as nobody downloads this one
+      - run: npx electron-builder --win nsis --publish never -c.compression=store
+        shell: bash # PowerShell takes the option apart at its dot
+      - name: Compile the stand-in game and the helper
+        shell: bash
+        working-directory: windows-check
+        run: |
+          gcc -O2 game.c -o game.exe -lgdi32 -lgdiplus -mwindows
+          gcc -O2 hands.c -o hands.exe -lgdi32 -lgdiplus -ldwmapi -lshcore -lwinmm
+      - run: node windows-check/check.mjs dist/PoE2-Price-Overlay-Setup.exe
